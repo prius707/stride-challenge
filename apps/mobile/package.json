@@ -1,0 +1,43 @@
+{
+  "name": "@stride/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "main": "expo-router/entry",
+  "scripts": {
+    "start": "expo start --dev-client",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "build": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint app src test",
+    "test": "vitest run",
+    "clean": "rm -rf .expo dist coverage"
+  },
+  "dependencies": {
+    "@kingstinct/react-native-healthkit": "^16.2.0",
+    "@react-native-async-storage/async-storage": "^3.2.1",
+    "@stride/shared": "workspace:*",
+    "expo": "~58.1.5",
+    "expo-build-properties": "~58.0.12",
+    "expo-constants": "~58.0.16",
+    "expo-dev-client": "~58.0.23",
+    "expo-linking": "~58.0.18",
+    "expo-router": "~58.1.2",
+    "expo-secure-store": "~58.0.4",
+    "expo-status-bar": "~58.0.6",
+    "expo-web-browser": "~58.1.0",
+    "react": "19.3.1",
+    "react-native": "0.88.2",
+    "react-native-health-connect": "^5.2.0",
+    "react-native-nitro-modules": "^0.37.2",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.31.0"
+  },
+  "devDependencies": {
+    "@stride/tsconfig": "workspace:*",
+    "@types/react": "^19.3.4",
+    "babel-preset-expo": "~58.0.32",
+    "typescript": "~5.9.3",
+    "vitest": "^5.1.2"
+  }
+}
