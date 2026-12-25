@@ -144,7 +144,9 @@ describe('Auth, Invite Codes, Admin Reset & One-Tap Data Control', () => {
     const { refreshToken: rt2 } = refresh1.json() as { refreshToken: string };
     expect(rt2).not.toBe(user.refreshToken);
 
-    // Replay of already-rotated RT1 triggers TOKEN_REUSE_DETECTED and revokes RT2 too!
+    // Replay of already-rotated RT1 after the grace window triggers TOKEN_REUSE_DETECTED
+    // and revokes RT2 too!
+    ctx.setNow(new Date('2026-12-25T12:00:15Z'));
     const replayAttempt = await ctx.app.inject({
       method: 'POST',
       url: '/api/v1/auth/refresh',
@@ -160,6 +162,128 @@ describe('Auth, Invite Codes, Admin Reset & One-Tap Data Control', () => {
       payload: { refreshToken: rt2 },
     });
     expect(compromisedFollowup.statusCode).toBe(401);
+  });
+
+  it('returns the same successor across concurrent HTTP refreshes and lost-response retries within the grace window', async () => {
+    ctx = await createTestApp();
+    const user = await ctx.createInviteAndSignup({
+      username: 'multi_tab_user',
+      displayName: 'Multi Tab User',
+    });
+
+    // 20 concurrent HTTP refreshes (e.g. multiple browser tabs refreshing simultaneously)
+    const responses = await Promise.all(
+      Array.from({ length: 20 }, () =>
+        ctx.app.inject({
+          method: 'POST',
+          url: '/api/v1/auth/refresh',
+          payload: { refreshToken: user.refreshToken },
+        }),
+      ),
+    );
+
+    expect(responses.every((res) => res.statusCode === 200)).toBe(true);
+    const issuedTokens = new Set(
+      responses.map((res) => (res.json() as { refreshToken: string }).refreshToken),
+    );
+    expect(issuedTokens.size).toBe(1);
+    const [rt2] = [...issuedTokens];
+    expect(rt2).toBeDefined();
+    expect(rt2).not.toBe(user.refreshToken);
+
+    // Exactly one active refresh token remains in the store (family was NOT revoked)
+    const activeAfterBurst = [...ctx.store.refreshTokens.values()].filter(
+      (token) => token.userId === user.userId && token.revokedAt === null,
+    );
+    expect(activeAfterBurst).toHaveLength(1);
+
+    // Lost-response retry 3 seconds later (within the 10s grace window) gets the same RT2
+    ctx.setNow(new Date('2026-12-25T12:00:03Z'));
+    const retryRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/refresh',
+      payload: { refreshToken: user.refreshToken },
+    });
+    expect(retryRes.statusCode).toBe(200);
+    expect((retryRes.json() as { refreshToken: string }).refreshToken).toBe(rt2);
+
+    // RT2 remains valid and can rotate forward to RT3
+    const nextRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/refresh',
+      payload: { refreshToken: rt2 },
+    });
+    expect(nextRes.statusCode).toBe(200);
+    expect((nextRes.json() as { refreshToken: string }).refreshToken).not.toBe(rt2);
+  });
+
+  it('revokes the family on replay of an older token even within the grace window, and on replay after logout', async () => {
+    ctx = await createTestApp();
+    const user = await ctx.createInviteAndSignup({
+      username: 'older_replay_user',
+      displayName: 'Older Replay User',
+    });
+
+    // RT1 -> RT2 at t = 0s
+    const r1 = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/refresh',
+      payload: { refreshToken: user.refreshToken },
+    });
+    expect(r1.statusCode).toBe(200);
+    const rt2 = (r1.json() as { refreshToken: string }).refreshToken;
+
+    // RT2 -> RT3 at t = 2s
+    ctx.setNow(new Date('2026-12-25T12:00:02Z'));
+    const r2 = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/refresh',
+      payload: { refreshToken: rt2 },
+    });
+    expect(r2.statusCode).toBe(200);
+    const rt3 = (r2.json() as { refreshToken: string }).refreshToken;
+
+    // Replay of older RT1 at t = 3s (still within 10s of RT1 rotation, but RT2 is no longer active!)
+    ctx.setNow(new Date('2026-12-25T12:00:03Z'));
+    const olderReplay = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/refresh',
+      payload: { refreshToken: user.refreshToken },
+    });
+    expect(olderReplay.statusCode).toBe(401);
+    expect(olderReplay.json().error).toBe('TOKEN_REUSE_DETECTED');
+
+    // RT3 must now be revoked too
+    const rt3Attempt = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/refresh',
+      payload: { refreshToken: rt3 },
+    });
+    expect(rt3Attempt.statusCode).toBe(401);
+
+    // Separate session: logout revokes RT without creating a grace successor
+    const loginRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'older_replay_user', password: 'runner-password-123' },
+    });
+    expect(loginRes.statusCode).toBe(200);
+    const loggedOutRt = (loginRes.json() as { refreshToken: string }).refreshToken;
+
+    const logoutRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/logout',
+      payload: { refreshToken: loggedOutRt },
+    });
+    expect(logoutRes.statusCode).toBe(204);
+
+    const replayAfterLogout = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/refresh',
+      payload: { refreshToken: loggedOutRt },
+    });
+    expect(replayAfterLogout.statusCode).toBe(401);
+    expect(replayAfterLogout.json().error).toBe('TOKEN_REUSE_DETECTED');
   });
 
   it('does not issue two active refresh tokens when the same token is rotated concurrently', async () => {

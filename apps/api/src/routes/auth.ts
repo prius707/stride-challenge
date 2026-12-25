@@ -8,7 +8,7 @@ import {
 import type { FastifyInstance } from 'fastify';
 import type { ApiConfig } from '../config/env.js';
 import { toPublicUser } from '../db/postgres-store.js';
-import type { AppStore } from '../db/store-types.js';
+import type { AppStore, PublicUser } from '../db/store-types.js';
 import {
   generateOpaqueToken,
   hashOpaqueToken,
@@ -20,6 +20,14 @@ import {
 import { handleStoreError, sendValidationError } from './http-errors.js';
 
 const MS_PER_DAY = 86_400_000;
+const REFRESH_REUSE_GRACE_MS = 10_000;
+const MAX_RECENT_ROTATIONS = 10_000;
+
+interface RecentRotationEntry {
+  newRefreshToken: string;
+  newTokenHash: string;
+  rotatedAtMs: number;
+}
 
 export function registerAuthRoutes(
   app: FastifyInstance,
@@ -32,6 +40,29 @@ export function registerAuthRoutes(
 ): void {
   const getNow = deps.now ?? (() => new Date());
   const hashOpts = deps.passwordHashOptions;
+
+  // Bounded short-lived grace cache for recently rotated refresh tokens so
+  // concurrent multi-tab refreshes or lost-response retries receive the already-issued
+  // successor instead of revoking the family. Replays after the grace window, or of
+  // an older token whose successor has already been rotated/revoked, still revoke
+  // the entire token family.
+  const recentRotations = new Map<string, RecentRotationEntry>();
+  const inFlightRotations = new Map<string, Promise<RecentRotationEntry | null>>();
+
+  function pruneRecentRotations(nowMs: number): void {
+    for (const [key, entry] of recentRotations) {
+      if (nowMs - entry.rotatedAtMs > REFRESH_REUSE_GRACE_MS) {
+        recentRotations.delete(key);
+      } else if (recentRotations.size <= MAX_RECENT_ROTATIONS) {
+        break;
+      }
+    }
+    while (recentRotations.size > MAX_RECENT_ROTATIONS) {
+      const oldestKey = recentRotations.keys().next().value;
+      if (oldestKey === undefined) break;
+      recentRotations.delete(oldestKey);
+    }
+  }
 
   // Lazy constant-time dummy hash so unknown-username logins spend comparable CPU time.
   let dummyHashPromise: Promise<string> | null = null;
@@ -147,6 +178,14 @@ export function registerAuthRoutes(
       }
 
       const tokenHash = hashOpaqueToken(parsed.data.refreshToken);
+
+      // If an identical refresh token is currently rotating in-flight, wait for
+      // that rotation to settle so concurrent tabs observe the same successor.
+      const pending = inFlightRotations.get(tokenHash);
+      if (pending) {
+        await pending.catch(() => null);
+      }
+
       const existing = await deps.store.findRefreshTokenByHash(tokenHash);
       if (!existing) {
         return reply.code(401).send({
@@ -155,7 +194,61 @@ export function registerAuthRoutes(
         });
       }
 
+      const now = getNow();
+
+      const tryServeGraceSuccessor = async (): Promise<{
+        accessToken: string;
+        refreshToken: string;
+        expiresIn: number;
+        user: PublicUser;
+      } | null> => {
+        const recent = recentRotations.get(tokenHash);
+        if (!recent) return null;
+
+        if (now.getTime() - recent.rotatedAtMs > REFRESH_REUSE_GRACE_MS) {
+          recentRotations.delete(tokenHash);
+          return null;
+        }
+
+        // Only serve the successor if it is still the active, unrevoked, unexpired tip
+        // of the token family. If the successor was already rotated or revoked, this
+        // is a replay of an older token and must trigger family revocation.
+        const successor = await deps.store.findRefreshTokenByHash(recent.newTokenHash);
+        if (
+          !successor ||
+          successor.revokedAt !== null ||
+          new Date(successor.expiresAt).getTime() <= now.getTime()
+        ) {
+          recentRotations.delete(tokenHash);
+          return null;
+        }
+
+        const successorUser = await deps.store.findUserById(successor.userId);
+        if (!successorUser) {
+          recentRotations.delete(tokenHash);
+          return null;
+        }
+
+        const accessToken = await signAccessToken(
+          { userId: successorUser.id, username: successorUser.username, role: successorUser.role },
+          deps.config.jwtSecret,
+          deps.config.accessTokenTtlSeconds,
+        );
+
+        return {
+          accessToken,
+          refreshToken: recent.newRefreshToken,
+          expiresIn: deps.config.accessTokenTtlSeconds,
+          user: toPublicUser(successorUser),
+        };
+      };
+
       if (existing.revokedAt !== null) {
+        const graceResponse = await tryServeGraceSuccessor();
+        if (graceResponse) {
+          return reply.code(200).send(graceResponse);
+        }
+
         // Reuse of a rotated/revoked refresh token indicates theft; revoke the entire family.
         await deps.store.revokeRefreshTokenFamily(existing.tokenFamily);
         return reply.code(401).send({
@@ -164,7 +257,6 @@ export function registerAuthRoutes(
         });
       }
 
-      const now = getNow();
       if (new Date(existing.expiresAt).getTime() <= now.getTime()) {
         return reply.code(401).send({
           error: 'REFRESH_TOKEN_EXPIRED',
@@ -180,17 +272,61 @@ export function registerAuthRoutes(
         });
       }
 
+      // Re-check inFlightRotations in case a sibling request began rotating while
+      // we were awaiting the store lookups above.
+      const racedPending = inFlightRotations.get(tokenHash);
+      if (racedPending) {
+        await racedPending.catch(() => null);
+        const graceResponse = await tryServeGraceSuccessor();
+        if (graceResponse) {
+          return reply.code(200).send(graceResponse);
+        }
+        await deps.store.revokeRefreshTokenFamily(existing.tokenFamily);
+        return reply.code(401).send({
+          error: 'TOKEN_REUSE_DETECTED',
+          message: 'Refresh token reuse detected; session family revoked. Please sign in again.',
+        });
+      }
+
       const newRefreshToken = generateOpaqueToken(32);
+      const newTokenHash = hashOpaqueToken(newRefreshToken);
       const newExpiresAt = new Date(now.getTime() + deps.config.refreshTokenTtlDays * MS_PER_DAY);
 
-      const rotated = await deps.store.rotateRefreshToken({
-        oldTokenId: existing.id,
-        userId: user.id,
-        newTokenHash: hashOpaqueToken(newRefreshToken),
-        tokenFamily: existing.tokenFamily,
-        expiresAt: newExpiresAt,
-      });
-      if (!rotated) {
+      const rotationPromise = (async (): Promise<RecentRotationEntry | null> => {
+        const rotated = await deps.store.rotateRefreshToken({
+          oldTokenId: existing.id,
+          userId: user.id,
+          newTokenHash,
+          tokenFamily: existing.tokenFamily,
+          expiresAt: newExpiresAt,
+        });
+        if (!rotated) return null;
+
+        const entry: RecentRotationEntry = {
+          newRefreshToken,
+          newTokenHash,
+          rotatedAtMs: now.getTime(),
+        };
+        pruneRecentRotations(now.getTime());
+        recentRotations.set(tokenHash, entry);
+        return entry;
+      })();
+
+      inFlightRotations.set(tokenHash, rotationPromise);
+      let rotatedEntry: RecentRotationEntry | null;
+      try {
+        rotatedEntry = await rotationPromise;
+      } finally {
+        if (inFlightRotations.get(tokenHash) === rotationPromise) {
+          inFlightRotations.delete(tokenHash);
+        }
+      }
+
+      if (!rotatedEntry) {
+        const graceResponse = await tryServeGraceSuccessor();
+        if (graceResponse) {
+          return reply.code(200).send(graceResponse);
+        }
         // Another request already rotated this token; treat as reuse.
         await deps.store.revokeRefreshTokenFamily(existing.tokenFamily);
         return reply.code(401).send({
