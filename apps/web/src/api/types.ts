@@ -4,6 +4,8 @@ import type {
   ChallengeMemberRole,
   ChallengeMetric,
   ChallengeMode,
+  CloudIntegrationProvider,
+  CloudOAuthProvider,
   DailyActivityRow,
   GroupGoalContributorEntry,
   GroupGoalSummary,
@@ -166,6 +168,27 @@ export interface StravaSyncResponse {
   skippedDates: string[];
   syncedAt: string;
 }
+
+export interface IntegrationItem {
+  id: ActivitySource;
+  name: string;
+  devices: string;
+  kind: 'mobile_on_device' | 'cloud';
+  authMode: 'native_os' | 'oauth2' | 'personal_api_key';
+  enabled: boolean;
+  connected: boolean;
+  lastSyncedAt: string | null;
+  allowDistanceFallback?: boolean;
+}
+
+export interface CloudSyncResponse {
+  provider: CloudIntegrationProvider;
+  syncedCount: number;
+  acceptedDates: string[];
+  syncedAt: string;
+}
+
+export type { CloudIntegrationProvider, CloudOAuthProvider };
 
 export interface UserDataExport {
   exportedAt: string;

@@ -45,5 +45,6 @@ export {
   type RetentionPurgeOptions,
   type RetentionPurgeResult,
 } from './jobs/retention.js';
+export * from './services/cloud-providers.js';
 export * from './services/crypto.js';
 export * from './services/strava-client.js';

@@ -4,6 +4,7 @@ import {
   type ChallengeMemberRole,
   type ChallengeMetric,
   type ChallengeMode,
+  type CloudIntegrationProvider,
   type DailyActivityEntry,
   type DailyActivityRow,
   type PrimaryHealthSource,
@@ -21,6 +22,7 @@ import {
   type FinalizeStandingInput,
   type InviteCodeRecord,
   type PasswordResetTokenRecord,
+  type ProviderConnectionRecord,
   type PublicUser,
   type RefreshTokenRecord,
   type StravaConnectionRecord,
@@ -31,18 +33,32 @@ import {
 } from './store-types.js';
 
 /**
- * Primary device health sources (`healthkit`, `health_connect`, `mock`) are
- * authoritative and overwrite any existing row for `(user_id, activity_date)`,
- * including any prior `strava` row (eliminating cross-source double-counting).
+ * Full step+distance health sources (`healthkit`, `health_connect`, `google_health`,
+ * `garmin`, `withings`, `oura`, `polar`, `mock`) overwrite same-source rows and
+ * distance-only `strava` rows. If two different full-step trackers report on the
+ * same calendar day, they NEVER sum — the higher step count wins cleanly (matching
+ * Stridekick's anti-double-counting rule).
  */
 export const UPSERT_PRIMARY_ACTIVITY_SQL = `
   INSERT INTO daily_activity (user_id, activity_date, steps, distance_meters, source, synced_at)
   VALUES ($1, $2::date, $3, $4, $5, now())
   ON CONFLICT (user_id, activity_date)
   DO UPDATE SET
-    steps = EXCLUDED.steps,
-    distance_meters = EXCLUDED.distance_meters,
-    source = EXCLUDED.source,
+    steps = CASE
+      WHEN daily_activity.source = EXCLUDED.source OR daily_activity.source = 'strava' THEN EXCLUDED.steps
+      WHEN EXCLUDED.steps >= daily_activity.steps THEN EXCLUDED.steps
+      ELSE daily_activity.steps
+    END,
+    distance_meters = CASE
+      WHEN daily_activity.source = EXCLUDED.source OR daily_activity.source = 'strava' THEN EXCLUDED.distance_meters
+      WHEN EXCLUDED.steps >= daily_activity.steps THEN EXCLUDED.distance_meters
+      ELSE daily_activity.distance_meters
+    END,
+    source = CASE
+      WHEN daily_activity.source = EXCLUDED.source OR daily_activity.source = 'strava' THEN EXCLUDED.source
+      WHEN EXCLUDED.steps >= daily_activity.steps THEN EXCLUDED.source
+      ELSE daily_activity.source
+    END,
     synced_at = now()
 `;
 
@@ -693,7 +709,7 @@ export class PostgresAppStore implements AppStore {
         `UPDATE users
          SET last_synced_at = now(),
              primary_health_source = CASE
-               WHEN $2 IN ('healthkit', 'health_connect', 'mock') THEN $2
+               WHEN $2 <> 'strava' THEN $2
                WHEN primary_health_source = 'none' THEN $2
                ELSE primary_health_source
              END,
@@ -744,6 +760,18 @@ export class PostgresAppStore implements AppStore {
         [userId],
       );
 
+      const providersRes = await client.query<{
+        provider: CloudIntegrationProvider;
+        connected_at: Date | string;
+        last_synced_at: Date | string | null;
+      }>(
+        `SELECT provider, connected_at, last_synced_at
+         FROM provider_connections
+         WHERE user_id = $1
+         ORDER BY connected_at ASC`,
+        [userId],
+      );
+
       const membershipsRes = await client.query<{
         challenge_id: string;
         challenge_title: string;
@@ -788,6 +816,11 @@ export class PostgresAppStore implements AppStore {
           connected: stravaRes.rows.length > 0,
           lastSyncedAt: stravaRes.rows[0] ? toIsoOrNull(stravaRes.rows[0].last_synced_at) : null,
         },
+        connectedProviders: providersRes.rows.map((row) => ({
+          provider: row.provider,
+          connectedAt: toIso(row.connected_at),
+          lastSyncedAt: toIsoOrNull(row.last_synced_at),
+        })),
         memberships: membershipsRes.rows.map((row) => ({
           challengeId: row.challenge_id,
           challengeTitle: row.challenge_title,
@@ -1578,6 +1611,173 @@ export class PostgresAppStore implements AppStore {
       const res = await client.query<{ user_id: string }>(
         'DELETE FROM strava_connections WHERE user_id = $1 RETURNING user_id',
         [userId],
+      );
+      return res.rows.length > 0;
+    });
+  }
+
+  async listProviderConnections(userId: string): Promise<ProviderConnectionRecord[]> {
+    return withUserContext(this.appPool, userId, async (client) => {
+      const res = await client.query<{
+        user_id: string;
+        provider: CloudIntegrationProvider;
+        external_user_id: string | null;
+        access_token_enc: string | null;
+        refresh_token_enc: string | null;
+        api_key_enc: string | null;
+        expires_at: Date | string | null;
+        scope: string | null;
+        last_synced_at: Date | string | null;
+        connected_at: Date | string;
+      }>(
+        `SELECT user_id, provider, external_user_id, access_token_enc, refresh_token_enc,
+                api_key_enc, expires_at, scope, last_synced_at, connected_at
+         FROM provider_connections
+         WHERE user_id = $1
+         ORDER BY provider ASC`,
+        [userId],
+      );
+      return res.rows.map((row) => ({
+        userId: row.user_id,
+        provider: row.provider,
+        externalUserId: row.external_user_id,
+        accessTokenEnc: row.access_token_enc,
+        refreshTokenEnc: row.refresh_token_enc,
+        apiKeyEnc: row.api_key_enc,
+        expiresAt: toIsoOrNull(row.expires_at),
+        scope: row.scope,
+        lastSyncedAt: toIsoOrNull(row.last_synced_at),
+        connectedAt: toIso(row.connected_at),
+      }));
+    });
+  }
+
+  async getProviderConnection(
+    userId: string,
+    provider: CloudIntegrationProvider,
+  ): Promise<ProviderConnectionRecord | null> {
+    return withUserContext(this.appPool, userId, async (client) => {
+      const res = await client.query<{
+        user_id: string;
+        provider: CloudIntegrationProvider;
+        external_user_id: string | null;
+        access_token_enc: string | null;
+        refresh_token_enc: string | null;
+        api_key_enc: string | null;
+        expires_at: Date | string | null;
+        scope: string | null;
+        last_synced_at: Date | string | null;
+        connected_at: Date | string;
+      }>(
+        `SELECT user_id, provider, external_user_id, access_token_enc, refresh_token_enc,
+                api_key_enc, expires_at, scope, last_synced_at, connected_at
+         FROM provider_connections
+         WHERE user_id = $1 AND provider = $2`,
+        [userId, provider],
+      );
+      const row = res.rows[0];
+      if (!row) return null;
+      return {
+        userId: row.user_id,
+        provider: row.provider,
+        externalUserId: row.external_user_id,
+        accessTokenEnc: row.access_token_enc,
+        refreshTokenEnc: row.refresh_token_enc,
+        apiKeyEnc: row.api_key_enc,
+        expiresAt: toIsoOrNull(row.expires_at),
+        scope: row.scope,
+        lastSyncedAt: toIsoOrNull(row.last_synced_at),
+        connectedAt: toIso(row.connected_at),
+      };
+    });
+  }
+
+  async upsertProviderConnection(input: {
+    userId: string;
+    provider: CloudIntegrationProvider;
+    externalUserId?: string | null;
+    accessTokenEnc?: string | null;
+    refreshTokenEnc?: string | null;
+    apiKeyEnc?: string | null;
+    expiresAt?: Date | null;
+    scope?: string | null;
+  }): Promise<ProviderConnectionRecord> {
+    return withUserContext(this.appPool, input.userId, async (client) => {
+      const res = await client.query<{
+        user_id: string;
+        provider: CloudIntegrationProvider;
+        external_user_id: string | null;
+        access_token_enc: string | null;
+        refresh_token_enc: string | null;
+        api_key_enc: string | null;
+        expires_at: Date | string | null;
+        scope: string | null;
+        last_synced_at: Date | string | null;
+        connected_at: Date | string;
+      }>(
+        `INSERT INTO provider_connections (
+           user_id, provider, external_user_id, access_token_enc,
+           refresh_token_enc, api_key_enc, expires_at, scope
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (user_id, provider)
+         DO UPDATE SET
+           external_user_id = COALESCE(EXCLUDED.external_user_id, provider_connections.external_user_id),
+           access_token_enc = COALESCE(EXCLUDED.access_token_enc, provider_connections.access_token_enc),
+           refresh_token_enc = COALESCE(EXCLUDED.refresh_token_enc, provider_connections.refresh_token_enc),
+           api_key_enc = COALESCE(EXCLUDED.api_key_enc, provider_connections.api_key_enc),
+           expires_at = COALESCE(EXCLUDED.expires_at, provider_connections.expires_at),
+           scope = COALESCE(EXCLUDED.scope, provider_connections.scope)
+         RETURNING user_id, provider, external_user_id, access_token_enc, refresh_token_enc,
+                   api_key_enc, expires_at, scope, last_synced_at, connected_at`,
+        [
+          input.userId,
+          input.provider,
+          input.externalUserId ?? null,
+          input.accessTokenEnc ?? null,
+          input.refreshTokenEnc ?? null,
+          input.apiKeyEnc ?? null,
+          input.expiresAt ? input.expiresAt.toISOString() : null,
+          input.scope ?? null,
+        ],
+      );
+      const row = res.rows[0]!;
+      return {
+        userId: row.user_id,
+        provider: row.provider,
+        externalUserId: row.external_user_id,
+        accessTokenEnc: row.access_token_enc,
+        refreshTokenEnc: row.refresh_token_enc,
+        apiKeyEnc: row.api_key_enc,
+        expiresAt: toIsoOrNull(row.expires_at),
+        scope: row.scope,
+        lastSyncedAt: toIsoOrNull(row.last_synced_at),
+        connectedAt: toIso(row.connected_at),
+      };
+    });
+  }
+
+  async touchProviderLastSynced(
+    userId: string,
+    provider: CloudIntegrationProvider,
+    syncedAt: Date,
+  ): Promise<void> {
+    await withUserContext(this.appPool, userId, async (client) => {
+      await client.query(
+        'UPDATE provider_connections SET last_synced_at = $3 WHERE user_id = $1 AND provider = $2',
+        [userId, provider, syncedAt.toISOString()],
+      );
+    });
+  }
+
+  async deleteProviderConnection(
+    userId: string,
+    provider: CloudIntegrationProvider,
+  ): Promise<boolean> {
+    return withUserContext(this.appPool, userId, async (client) => {
+      const res = await client.query<{ user_id: string }>(
+        'DELETE FROM provider_connections WHERE user_id = $1 AND provider = $2 RETURNING user_id',
+        [userId, provider],
       );
       return res.rows.length > 0;
     });

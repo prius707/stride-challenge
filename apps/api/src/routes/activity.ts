@@ -56,10 +56,10 @@ export function registerActivityRoutes(
         });
       }
 
-      if (source === 'strava') {
+      if (source !== 'healthkit' && source !== 'health_connect' && source !== 'mock') {
         return reply.code(400).send({
           error: 'INVALID_CLIENT_SOURCE',
-          message: 'Strava activities are synced server-side via the Strava integration endpoint',
+          message: `Source "${source}" is synced server-side via its cloud integration endpoint`,
         });
       }
 

@@ -2,6 +2,8 @@ import type {
   ActivitySource,
   ChallengeMetric,
   ChallengeMode,
+  CloudIntegrationProvider,
+  CloudOAuthProvider,
   DailyActivityEntry,
   DailyActivityRow,
   PrimaryHealthSource,
@@ -14,7 +16,9 @@ import type {
   ChallengeLeaderboardResponse,
   ChallengeMembership,
   ChallengeTeam,
+  CloudSyncResponse,
   HealthResponse,
+  IntegrationItem,
   InviteCode,
   PublicUser,
   StravaStatusResponse,
@@ -215,4 +219,37 @@ export const api = {
     apiClient.request<{ status: string; message: string }>('/api/v1/strava/disconnect', {
       method: 'DELETE',
     }),
+
+  // Unified Cloud Health Integrations (Google Health/Fitbit, Garmin, Withings, Oura, Polar)
+  listIntegrations: () =>
+    apiClient.request<{ integrations: IntegrationItem[] }>('/api/v1/integrations'),
+
+  getProviderConnectUrl: (provider: CloudOAuthProvider) =>
+    apiClient.request<{ authorizeUrl: string }>(
+      `/api/v1/integrations/${provider}/connect-url`,
+      {
+        method: 'POST',
+        body: { platform: 'web' },
+      },
+    ),
+
+  connectGarminKey: (apiKey: string) =>
+    apiClient.request<{ connected: boolean; provider: 'garmin'; message: string }>(
+      '/api/v1/integrations/garmin/connect-key',
+      {
+        method: 'POST',
+        body: { apiKey },
+      },
+    ),
+
+  syncProvider: (provider: CloudIntegrationProvider) =>
+    apiClient.request<CloudSyncResponse>(`/api/v1/integrations/${provider}/sync`, {
+      method: 'POST',
+    }),
+
+  disconnectProvider: (provider: CloudIntegrationProvider) =>
+    apiClient.request<{ status: string; provider: CloudIntegrationProvider; message: string }>(
+      `/api/v1/integrations/${provider}/disconnect`,
+      { method: 'DELETE' },
+    ),
 };

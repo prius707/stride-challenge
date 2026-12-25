@@ -4,6 +4,7 @@ import {
   type ActivitySource,
   type ChallengeMetric,
   type ChallengeMode,
+  type CloudIntegrationProvider,
   type DailyActivityEntry,
   type DailyActivityRow,
   type PrimaryHealthSource,
@@ -19,6 +20,7 @@ import {
   type FinalizeStandingInput,
   type InviteCodeRecord,
   type PasswordResetTokenRecord,
+  type ProviderConnectionRecord,
   type PublicUser,
   type RefreshTokenRecord,
   type StravaConnectionRecord,
@@ -64,6 +66,7 @@ export class InMemoryAppStore implements AppStore {
   public readonly memberships = new Map<string, InternalMembership>(); // key: `${challengeId}:${userId}`
   public readonly finalStandings = new Map<string, InternalFinalStanding>(); // key: `${challengeId}:${userId}`
   public readonly stravaConnections = new Map<string, StravaConnectionRecord>(); // key: userId
+  public readonly providerConnections = new Map<string, ProviderConnectionRecord>(); // key: `${userId}:${provider}`
 
   private nowFn: () => Date;
 
@@ -216,6 +219,9 @@ export class InMemoryAppStore implements AppStore {
       if (v.userId === userId) this.passwordResetTokens.delete(k);
     }
     this.stravaConnections.delete(userId);
+    for (const [k, v] of this.providerConnections.entries()) {
+      if (v.userId === userId) this.providerConnections.delete(k);
+    }
     return true;
   }
 
@@ -388,15 +394,24 @@ export class InMemoryAppStore implements AppStore {
           acceptedDates.push(entry.date);
         }
       } else {
-        this.activities.set(key, {
-          id: existing?.id ?? randomUUID(),
-          user_id: userId,
-          activity_date: entry.date,
-          steps: entry.steps,
-          distance_meters: entry.distance_meters,
-          source,
-          synced_at: nowIso,
-        });
+        if (
+          !existing ||
+          existing.source === source ||
+          existing.source === 'strava' ||
+          entry.steps >= existing.steps
+        ) {
+          this.activities.set(key, {
+            id: existing?.id ?? randomUUID(),
+            user_id: userId,
+            activity_date: entry.date,
+            steps: entry.steps,
+            distance_meters: entry.distance_meters,
+            source,
+            synced_at: nowIso,
+          });
+        } else {
+          existing.synced_at = nowIso;
+        }
         acceptedDates.push(entry.date);
       }
     }
@@ -454,6 +469,13 @@ export class InMemoryAppStore implements AppStore {
       });
 
     const stravaConn = this.stravaConnections.get(userId);
+    const connectedProviders = [...this.providerConnections.values()]
+      .filter((p) => p.userId === userId)
+      .map((p) => ({
+        provider: p.provider,
+        connectedAt: p.connectedAt,
+        lastSyncedAt: p.lastSyncedAt,
+      }));
     return {
       exportedAt: this.nowFn().toISOString(),
       account: toPublicUser(user),
@@ -461,6 +483,7 @@ export class InMemoryAppStore implements AppStore {
         connected: Boolean(stravaConn),
         lastSyncedAt: stravaConn?.lastSyncedAt ?? null,
       },
+      connectedProviders,
       memberships,
       dailyActivity: await this.listUserActivity(userId),
     };
@@ -897,5 +920,67 @@ export class InMemoryAppStore implements AppStore {
 
   async deleteStravaConnection(userId: string): Promise<boolean> {
     return this.stravaConnections.delete(userId);
+  }
+
+  async listProviderConnections(userId: string): Promise<ProviderConnectionRecord[]> {
+    return [...this.providerConnections.values()]
+      .filter((c) => c.userId === userId)
+      .sort((a, b) => a.provider.localeCompare(b.provider));
+  }
+
+  async getProviderConnection(
+    userId: string,
+    provider: CloudIntegrationProvider,
+  ): Promise<ProviderConnectionRecord | null> {
+    return this.providerConnections.get(`${userId}:${provider}`) ?? null;
+  }
+
+  async upsertProviderConnection(input: {
+    userId: string;
+    provider: CloudIntegrationProvider;
+    externalUserId?: string | null;
+    accessTokenEnc?: string | null;
+    refreshTokenEnc?: string | null;
+    apiKeyEnc?: string | null;
+    expiresAt?: Date | null;
+    scope?: string | null;
+  }): Promise<ProviderConnectionRecord> {
+    const key = `${input.userId}:${input.provider}`;
+    const prev = this.providerConnections.get(key);
+    const record: ProviderConnectionRecord = {
+      userId: input.userId,
+      provider: input.provider,
+      externalUserId: input.externalUserId ?? prev?.externalUserId ?? null,
+      accessTokenEnc: input.accessTokenEnc ?? prev?.accessTokenEnc ?? null,
+      refreshTokenEnc: input.refreshTokenEnc ?? prev?.refreshTokenEnc ?? null,
+      apiKeyEnc: input.apiKeyEnc ?? prev?.apiKeyEnc ?? null,
+      expiresAt:
+        input.expiresAt !== undefined
+          ? input.expiresAt
+            ? input.expiresAt.toISOString()
+            : null
+          : (prev?.expiresAt ?? null),
+      scope: input.scope ?? prev?.scope ?? null,
+      lastSyncedAt: prev?.lastSyncedAt ?? null,
+      connectedAt: prev?.connectedAt ?? this.nowFn().toISOString(),
+    };
+    this.providerConnections.set(key, record);
+    return record;
+  }
+
+  async touchProviderLastSynced(
+    userId: string,
+    provider: CloudIntegrationProvider,
+    syncedAt: Date,
+  ): Promise<void> {
+    const conn = this.providerConnections.get(`${userId}:${provider}`);
+    if (conn) conn.lastSyncedAt = syncedAt.toISOString();
+  }
+
+  async deleteProviderConnection(
+    userId: string,
+    provider: CloudIntegrationProvider,
+  ): Promise<boolean> {
+    return this.providerConnections.delete(`${userId}:${provider}`);
   }
 }

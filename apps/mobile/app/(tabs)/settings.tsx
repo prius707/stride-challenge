@@ -1,3 +1,4 @@
+import type { CloudIntegrationProvider, CloudOAuthProvider } from '@stride/shared';
 import * as WebBrowser from 'expo-web-browser';
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -13,7 +14,7 @@ import {
 } from 'react-native';
 import { MobileApiError } from '../../src/api/client.js';
 import { mobileApi } from '../../src/api/endpoints.js';
-import type { StravaStatusResponse } from '../../src/api/types.js';
+import type { IntegrationItem } from '../../src/api/types.js';
 import { useApp } from '../../src/context/AppContext.js';
 import type { MobileMockScenario } from '../../src/health/mock-provider.js';
 import { formatRelativeSyncTime } from '../../src/lib/format.js';
@@ -41,25 +42,26 @@ export default function SettingsScreen() {
   } = useApp();
 
   const [permissionNote, setPermissionNote] = useState<string | null>(null);
-  const [stravaStatus, setStravaStatus] = useState<StravaStatusResponse | null>(null);
-  const [stravaBusy, setStravaBusy] = useState(false);
-  const [stravaNote, setStravaNote] = useState<string | null>(null);
+  const [cloudIntegrations, setCloudIntegrations] = useState<IntegrationItem[]>([]);
+  const [busyProvider, setBusyProvider] = useState<string | null>(null);
+  const [providerNote, setProviderNote] = useState<string | null>(null);
+  const [garminKey, setGarminKey] = useState('');
 
   const [deletePassword, setDeletePassword] = useState('');
   const [deleting, setDeleting] = useState(false);
 
-  const loadStravaStatus = useCallback(async () => {
+  const loadIntegrations = useCallback(async () => {
     try {
-      const status = await mobileApi.getStravaStatus();
-      setStravaStatus(status);
+      const res = await mobileApi.listIntegrations();
+      setCloudIntegrations(res.integrations.filter((item) => item.kind === 'cloud'));
     } catch {
-      // Non-fatal if offline or Strava disabled
+      // Non-fatal if offline
     }
   }, []);
 
   useEffect(() => {
-    void loadStravaStatus();
-  }, [loadStravaStatus]);
+    void loadIntegrations();
+  }, [loadIntegrations]);
 
   async function handleGrantPermissions() {
     try {
@@ -74,71 +76,73 @@ export default function SettingsScreen() {
     }
   }
 
-  async function handleConnectStrava() {
-    setStravaBusy(true);
-    setStravaNote(null);
+  async function handleConnectOAuth(id: string) {
+    setBusyProvider(id);
+    setProviderNote(null);
     try {
-      const { authorizeUrl } = await mobileApi.getStravaConnectUrl();
-      const result = await WebBrowser.openAuthSessionAsync(
-        authorizeUrl,
-        'stridechallenge://settings',
-      );
-      await loadStravaStatus();
-      if (result.type === 'success') {
-        setStravaNote('Connected to Strava! Tap "Sync Strava Now" to pull recent distances.');
+      const { authorizeUrl } =
+        id === 'strava'
+          ? await mobileApi.getStravaConnectUrl()
+          : await mobileApi.getProviderConnectUrl(id as CloudOAuthProvider);
+      await WebBrowser.openAuthSessionAsync(authorizeUrl, 'stridechallenge://settings');
+      await loadIntegrations();
+    } catch (err) {
+      setProviderNote(err instanceof MobileApiError ? err.message : `Could not connect ${id}`);
+    } finally {
+      setBusyProvider(null);
+    }
+  }
+
+  async function handleConnectGarminKey() {
+    if (!garminKey.trim()) return;
+    setBusyProvider('garmin');
+    setProviderNote(null);
+    try {
+      await mobileApi.connectGarminKey(garminKey.trim());
+      setGarminKey('');
+      await loadIntegrations();
+      setProviderNote('Garmin Personal API key saved encrypted! Tap Sync Now to import steps.');
+    } catch (err) {
+      setProviderNote(err instanceof MobileApiError ? err.message : 'Invalid Garmin API key');
+    } finally {
+      setBusyProvider(null);
+    }
+  }
+
+  async function handleSyncCloud(id: string) {
+    setBusyProvider(id);
+    setProviderNote(null);
+    try {
+      if (id === 'strava') {
+        const res = await mobileApi.syncStrava();
+        setProviderNote(`Synced ${res.syncedCount} Strava day(s).`);
+      } else {
+        const res = await mobileApi.syncProvider(id as CloudIntegrationProvider);
+        setProviderNote(`Synced ${res.syncedCount} day(s) from ${id}.`);
       }
+      await Promise.all([loadIntegrations(), refreshUser()]);
     } catch (err) {
-      setStravaNote(err instanceof MobileApiError ? err.message : 'Strava connection failed');
+      setProviderNote(err instanceof MobileApiError ? err.message : `Sync failed for ${id}`);
     } finally {
-      setStravaBusy(false);
+      setBusyProvider(null);
     }
   }
 
-  async function handleSyncStrava() {
-    setStravaBusy(true);
-    setStravaNote(null);
+  async function handleDisconnectCloud(id: string) {
+    setBusyProvider(id);
+    setProviderNote(null);
     try {
-      const res = await mobileApi.syncStrava();
-      await Promise.all([loadStravaStatus(), refreshUser()]);
-      setStravaNote(
-        `Synced ${res.syncedCount} Strava day(s)${
-          res.skippedDates.length > 0
-            ? ` (${res.skippedDates.length} skipped to avoid double-counting device health)`
-            : ''
-        }.`,
-      );
+      if (id === 'strava') {
+        await mobileApi.disconnectStrava();
+      } else {
+        await mobileApi.disconnectProvider(id as CloudIntegrationProvider);
+      }
+      await loadIntegrations();
+      setProviderNote(`Disconnected ${id} and deleted encrypted credentials.`);
     } catch (err) {
-      setStravaNote(err instanceof MobileApiError ? err.message : 'Strava sync failed');
+      setProviderNote(err instanceof MobileApiError ? err.message : `Disconnect failed for ${id}`);
     } finally {
-      setStravaBusy(false);
-    }
-  }
-
-  async function handleToggleStravaFallback(next: boolean) {
-    setStravaBusy(true);
-    try {
-      const res = await mobileApi.updateStravaSettings(next);
-      setStravaStatus((prev) =>
-        prev ? { ...prev, allowDistanceFallback: res.allowDistanceFallback } : prev,
-      );
-    } catch (err) {
-      setStravaNote(err instanceof MobileApiError ? err.message : 'Could not update setting');
-    } finally {
-      setStravaBusy(false);
-    }
-  }
-
-  async function handleDisconnectStrava() {
-    setStravaBusy(true);
-    setStravaNote(null);
-    try {
-      await mobileApi.disconnectStrava();
-      await loadStravaStatus();
-      setStravaNote('Disconnected Strava and deleted encrypted tokens.');
-    } catch (err) {
-      setStravaNote(err instanceof MobileApiError ? err.message : 'Disconnect failed');
-    } finally {
-      setStravaBusy(false);
+      setBusyProvider(null);
     }
   }
 
@@ -162,7 +166,7 @@ export default function SettingsScreen() {
 
     Alert.alert(
       'Permanently Delete Account?',
-      'This immediately deauthorizes Strava (if connected) and cascade-deletes your account, all daily activity totals, memberships, and sessions. There are no soft deletes.',
+      'This immediately revokes connected cloud providers and cascade-deletes your account, all daily activity totals, memberships, and sessions. There are no soft deletes.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -191,12 +195,13 @@ export default function SettingsScreen() {
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      {/* Health Source */}
+      {/* On-Device Health Source (Apple Health / Google Health Connect) */}
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>Health Data Source</Text>
+        <Text style={styles.cardTitle}>On-Device Health Source</Text>
         <Text style={styles.cardSub}>Active: {activeProvider.displayName}</Text>
         <Text style={styles.helpText}>
           Strictly read-only Steps &amp; Distance. Manually entered records are excluded on-device.
+          Also bridges Apple Watch, Samsung Health, Xiaomi, Pixel Watch &amp; WHOOP.
         </Text>
         <Pressable style={styles.primaryBtn} onPress={() => void handleGrantPermissions()}>
           <Text style={styles.primaryBtnText}>Request Read-Only Health Permissions</Text>
@@ -244,61 +249,81 @@ export default function SettingsScreen() {
         </View>
       )}
 
-      {/* Optional Strava OAuth v3 */}
+      {/* Cloud Trackers (Google Health/Fitbit, Garmin, Withings, Oura, Polar, Strava) */}
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>Strava (Optional Distance Source)</Text>
+        <Text style={styles.cardTitle}>Cloud Trackers &amp; Wearables</Text>
         <Text style={styles.helpText}>
-          Extracts only walk/run/hike daily distance in memory; GPS polylines, heart rate, and
-          activity titles are immediately discarded.
+          Sync Fitbit/Google Health, Garmin, Withings, Oura, Polar, or Strava directly. Never
+          double-counts across devices on the same day.
         </Text>
+        {providerNote && <Text style={styles.note}>{providerNote}</Text>}
 
-        {stravaStatus?.connected ? (
-          <>
-            <Text style={styles.cardSub}>
-              Connected · {formatRelativeSyncTime(stravaStatus.lastSyncedAt)}
-            </Text>
-            <View style={[styles.toggleRow, styles.mt12]}>
-              <View style={styles.toggleText}>
-                <Text style={styles.toggleLabel}>Distance fallback on overlapping days</Text>
-                <Text style={styles.helpText}>
-                  Takes higher distance vs device health (never sums).
+        {cloudIntegrations.map((item) => {
+          const isBusy = busyProvider === item.id;
+          return (
+            <View key={item.id} style={styles.providerBox}>
+              <View style={styles.providerHeader}>
+                <Text style={styles.providerName}>{item.name}</Text>
+                <Text style={styles.providerBadge}>
+                  {item.connected ? 'Connected' : item.enabled ? 'Ready' : 'Server Setup'}
                 </Text>
               </View>
-              <Switch
-                disabled={stravaBusy}
-                value={stravaStatus.allowDistanceFallback}
-                onValueChange={(v) => void handleToggleStravaFallback(v)}
-              />
-            </View>
-            <Pressable
-              style={[styles.stravaBtn, stravaBusy && styles.disabled]}
-              disabled={stravaBusy}
-              onPress={() => void handleSyncStrava()}
-            >
-              <Text style={styles.primaryBtnText}>Sync Strava Now (Last 14 Days)</Text>
-            </Pressable>
-            <Pressable
-              style={[styles.outlineBtn, styles.mt8]}
-              disabled={stravaBusy}
-              onPress={() => void handleDisconnectStrava()}
-            >
-              <Text style={styles.outlineBtnText}>Disconnect Strava</Text>
-            </Pressable>
-          </>
-        ) : stravaStatus?.enabled ? (
-          <Pressable
-            style={[styles.stravaBtn, stravaBusy && styles.disabled]}
-            disabled={stravaBusy}
-            onPress={() => void handleConnectStrava()}
-          >
-            <Text style={styles.primaryBtnText}>Connect with Strava</Text>
-          </Pressable>
-        ) : (
-          <Text style={styles.noteMuted}>Not configured on your Unraid server.</Text>
-        )}
+              <Text style={styles.helpText}>{item.devices}</Text>
 
-        {stravaNote && <Text style={styles.note}>{stravaNote}</Text>}
-        <Text style={styles.attribution}>Powered by Strava</Text>
+              {item.connected ? (
+                <>
+                  <Text style={styles.noteMuted}>{formatRelativeSyncTime(item.lastSyncedAt)}</Text>
+                  <Pressable
+                    style={[styles.primaryBtn, isBusy && styles.disabled]}
+                    disabled={isBusy}
+                    onPress={() => void handleSyncCloud(item.id)}
+                  >
+                    <Text style={styles.primaryBtnText}>Sync Last 14 Days</Text>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.outlineBtn, styles.mt8]}
+                    disabled={isBusy}
+                    onPress={() => void handleDisconnectCloud(item.id)}
+                  >
+                    <Text style={styles.outlineBtnText}>Disconnect</Text>
+                  </Pressable>
+                </>
+              ) : item.authMode === 'personal_api_key' ? (
+                <View style={styles.mt8}>
+                  <TextInput
+                    style={styles.garminInput}
+                    value={garminKey}
+                    onChangeText={setGarminKey}
+                    secureTextEntry
+                    placeholder="Paste Garmin Personal API key"
+                  />
+                  <Pressable
+                    style={[styles.darkBtn, isBusy && styles.disabled]}
+                    disabled={isBusy}
+                    onPress={() => void handleConnectGarminKey()}
+                  >
+                    <Text style={styles.primaryBtnText}>Connect Garmin Key</Text>
+                  </Pressable>
+                </View>
+              ) : item.enabled ? (
+                <Pressable
+                  style={[
+                    item.id === 'strava' ? styles.stravaBtn : styles.darkBtn,
+                    isBusy && styles.disabled,
+                  ]}
+                  disabled={isBusy}
+                  onPress={() => void handleConnectOAuth(item.id)}
+                >
+                  <Text style={styles.primaryBtnText}>
+                    {item.id === 'strava' ? 'Connect with Strava' : `Connect ${item.name}`}
+                  </Text>
+                </Pressable>
+              ) : null}
+
+              {item.id === 'strava' && <Text style={styles.attribution}>Powered by Strava</Text>}
+            </View>
+          );
+        })}
       </View>
 
       {/* One-Tap Export */}
@@ -358,11 +383,10 @@ const styles = StyleSheet.create({
   cardSub: { fontSize: 13, fontWeight: '600', color: '#059669', marginTop: 4 },
   helpText: { fontSize: 12, color: '#475569', marginTop: 4, lineHeight: 18 },
   note: { fontSize: 12, color: '#047857', marginTop: 8 },
-  noteMuted: { fontSize: 12, color: '#64748b', marginTop: 8 },
-  attribution: { fontSize: 11, color: '#94a3b8', marginTop: 10, fontWeight: '600' },
+  noteMuted: { fontSize: 11, color: '#64748b', marginTop: 6 },
+  attribution: { fontSize: 11, color: '#94a3b8', marginTop: 8, fontWeight: '600' },
   toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   toggleText: { flex: 1 },
-  toggleLabel: { fontSize: 13, fontWeight: '600', color: '#0f172a' },
   scenarioRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
   scenarioChip: {
     paddingHorizontal: 10,
@@ -375,23 +399,57 @@ const styles = StyleSheet.create({
   scenarioChipActive: { backgroundColor: '#4f46e5', borderColor: '#4f46e5' },
   scenarioText: { fontSize: 12, fontWeight: '600', color: '#3730a3' },
   scenarioTextActive: { color: '#ffffff' },
-  primaryBtn: {
+  providerBox: {
     marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#f1f5f9',
+  },
+  providerHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  providerName: { fontSize: 14, fontWeight: '700', color: '#0f172a' },
+  providerBadge: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#065f46',
+    backgroundColor: '#ecfdf5',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 99,
+    overflow: 'hidden',
+  },
+  garminInput: {
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 13,
+    marginBottom: 8,
+  },
+  primaryBtn: {
+    marginTop: 10,
     backgroundColor: '#059669',
     borderRadius: 10,
-    paddingVertical: 11,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  darkBtn: {
+    marginTop: 10,
+    backgroundColor: '#0f172a',
+    borderRadius: 10,
+    paddingVertical: 10,
     alignItems: 'center',
   },
   stravaBtn: {
-    marginTop: 12,
+    marginTop: 10,
     backgroundColor: '#FC4C02',
     borderRadius: 10,
-    paddingVertical: 11,
+    paddingVertical: 10,
     alignItems: 'center',
   },
   primaryBtnText: { color: '#ffffff', fontSize: 13, fontWeight: '700' },
   outlineBtn: {
-    marginTop: 12,
+    marginTop: 10,
     borderWidth: 1,
     borderColor: '#cbd5e1',
     borderRadius: 10,
@@ -400,7 +458,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#ffffff',
   },
   mt8: { marginTop: 8 },
-  mt12: { marginTop: 12 },
   outlineBtnText: { fontSize: 13, fontWeight: '600', color: '#0f172a' },
   dangerTitle: { fontSize: 15, fontWeight: '700', color: '#9f1239' },
   dangerText: { fontSize: 12, color: '#881337', marginTop: 4, marginBottom: 10 },

@@ -9,6 +9,7 @@ import type { ApiConfig } from '../config/env.js';
 import { toPublicUser } from '../db/postgres-store.js';
 import type { AppStore } from '../db/store-types.js';
 import { createRequireAuth } from '../middleware/auth.js';
+import type { CloudProviderRegistry } from '../services/cloud-providers.js';
 import { decryptSecret, verifyPassword } from '../services/crypto.js';
 import type { StravaHttpClient } from '../services/strava-client.js';
 import { handleStoreError, sendValidationError } from './http-errors.js';
@@ -25,7 +26,12 @@ const UpdateProfileSchema = z
 
 export function registerMeRoutes(
   app: FastifyInstance,
-  deps: { store: AppStore; config: ApiConfig; stravaClient?: StravaHttpClient | null },
+  deps: {
+    store: AppStore;
+    config: ApiConfig;
+    stravaClient?: StravaHttpClient | null;
+    cloudProviders?: CloudProviderRegistry;
+  },
 ): void {
   const requireAuth = createRequireAuth(deps.config);
 
@@ -97,6 +103,21 @@ export function registerMeRoutes(
           await deps.stravaClient.deauthorize(accessToken);
         } catch {
           // Best-effort upstream revocation; account deletion always proceeds
+        }
+      }
+    }
+
+    if (deps.cloudProviders) {
+      const connections = await deps.store.listProviderConnections(user.id);
+      for (const conn of connections) {
+        if (conn.provider === 'garmin' || !conn.accessTokenEnc) continue;
+        const client = deps.cloudProviders.oauth[conn.provider];
+        if (!client?.revoke) continue;
+        try {
+          const token = decryptSecret(conn.accessTokenEnc, deps.config.tokenEncryptionKey);
+          await client.revoke(token, conn.externalUserId);
+        } catch {
+          // Best-effort upstream revocation; cascade delete always proceeds
         }
       }
     }

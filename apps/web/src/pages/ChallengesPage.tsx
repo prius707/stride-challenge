@@ -112,9 +112,17 @@ export function ChallengesPage() {
       {/* Personal summary + Join by code */}
       <div className="grid gap-4 md:grid-cols-2">
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
-            <Footprints className="h-4 w-4 text-emerald-600" />
-            Your Last {recentActivity.length || 14} Synced Days
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <Footprints className="h-4 w-4 text-emerald-600" />
+              Your Last {recentActivity.length || 14} Synced Days
+            </div>
+            <Link
+              to="/settings"
+              className="text-xs font-semibold text-emerald-700 hover:underline"
+            >
+              Connect Device / Sync →
+            </Link>
           </div>
           <div className="mt-3 grid grid-cols-2 gap-4">
             <div>

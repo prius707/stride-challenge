@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import type { UserRole } from '@stride/shared';
+import type { CloudOAuthProvider, UserRole } from '@stride/shared';
 import argon2 from 'argon2';
 import { SignJWT, jwtVerify } from 'jose';
 
@@ -159,6 +159,66 @@ export async function verifyOAuthStateToken(
     }
     return {
       userId: payload.sub,
+      platform: payload.platform,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export interface ProviderOAuthStateClaims {
+  userId: string;
+  provider: CloudOAuthProvider;
+  platform: 'web' | 'mobile';
+}
+
+const VALID_OAUTH_PROVIDERS = new Set<string>(['google_health', 'withings', 'oura', 'polar']);
+
+export async function signProviderOAuthStateToken(
+  claims: ProviderOAuthStateClaims,
+  secret: string,
+  ttlSeconds = 600,
+): Promise<string> {
+  const key = new TextEncoder().encode(secret);
+  return new SignJWT({
+    purpose: 'provider_oauth',
+    provider: claims.provider,
+    platform: claims.platform,
+  })
+    .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+    .setIssuer(JWT_ISSUER)
+    .setAudience(JWT_AUDIENCE)
+    .setSubject(claims.userId)
+    .setIssuedAt()
+    .setExpirationTime(`${ttlSeconds}s`)
+    .sign(key);
+}
+
+export async function verifyProviderOAuthStateToken(
+  token: string,
+  expectedProvider: CloudOAuthProvider,
+  secret: string,
+): Promise<ProviderOAuthStateClaims | null> {
+  try {
+    const key = new TextEncoder().encode(secret);
+    const { payload } = await jwtVerify(token, key, {
+      issuer: JWT_ISSUER,
+      audience: JWT_AUDIENCE,
+      algorithms: ['HS256'],
+    });
+    if (
+      payload.purpose !== 'provider_oauth' ||
+      typeof payload.sub !== 'string' ||
+      typeof payload.provider !== 'string' ||
+      !VALID_OAUTH_PROVIDERS.has(payload.provider) ||
+      payload.provider !== expectedProvider ||
+      (payload.platform !== 'web' && payload.platform !== 'mobile')
+    ) {
+      return null;
+    }
+    return {
+      userId: payload.sub,
+      provider: payload.provider as CloudOAuthProvider,
       platform: payload.platform,
     };
   } catch {

@@ -56,6 +56,26 @@ const ApiEnvSchema = z.object({
   STRAVA_CLIENT_SECRET: z.string().trim().optional().default(''),
   STRAVA_REDIRECT_URI: z.string().trim().optional().default(''),
   STRAVA_POST_CONNECT_URL: z.string().trim().optional().default(''),
+
+  // Public HTTPS origin of this API server (used to derive OAuth callback URLs cleanly)
+  API_PUBLIC_URL: z.string().trim().optional().default(''),
+  WEB_POST_CONNECT_URL: z.string().trim().optional().default(''),
+
+  GOOGLE_HEALTH_CLIENT_ID: z.string().trim().optional().default(''),
+  GOOGLE_HEALTH_CLIENT_SECRET: z.string().trim().optional().default(''),
+  GOOGLE_HEALTH_REDIRECT_URI: z.string().trim().optional().default(''),
+
+  WITHINGS_CLIENT_ID: z.string().trim().optional().default(''),
+  WITHINGS_CLIENT_SECRET: z.string().trim().optional().default(''),
+  WITHINGS_REDIRECT_URI: z.string().trim().optional().default(''),
+
+  OURA_CLIENT_ID: z.string().trim().optional().default(''),
+  OURA_CLIENT_SECRET: z.string().trim().optional().default(''),
+  OURA_REDIRECT_URI: z.string().trim().optional().default(''),
+
+  POLAR_CLIENT_ID: z.string().trim().optional().default(''),
+  POLAR_CLIENT_SECRET: z.string().trim().optional().default(''),
+  POLAR_REDIRECT_URI: z.string().trim().optional().default(''),
 });
 
 export interface ApiConfig {
@@ -89,6 +109,13 @@ export interface ApiConfig {
     redirectUri: string;
     postConnectUrl: string;
   } | null;
+  integrations: {
+    postConnectUrl: string;
+    googleHealth: { clientId: string; clientSecret: string; redirectUri: string } | null;
+    withings: { clientId: string; clientSecret: string; redirectUri: string } | null;
+    oura: { clientId: string; clientSecret: string; redirectUri: string } | null;
+    polar: { clientId: string; clientSecret: string; redirectUri: string } | null;
+  };
 }
 
 export function parseApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
@@ -150,9 +177,58 @@ export function parseApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig 
             redirectUri: parsed.STRAVA_REDIRECT_URI,
             postConnectUrl:
               parsed.STRAVA_POST_CONNECT_URL ||
+              parsed.WEB_POST_CONNECT_URL ||
               `${corsOrigins[0] ?? 'http://localhost:5173'}/#/settings`,
           }
         : null,
+    integrations: (() => {
+      const apiBase = parsed.API_PUBLIC_URL.replace(/\/+$/, '');
+      const postConnectUrl =
+        parsed.WEB_POST_CONNECT_URL ||
+        parsed.STRAVA_POST_CONNECT_URL ||
+        `${corsOrigins[0] ?? 'http://localhost:5173'}/#/settings`;
+
+      const buildOAuth = (
+        clientId: string,
+        clientSecret: string,
+        explicitRedirect: string,
+        providerSlug: string,
+      ) => {
+        const redirectUri =
+          explicitRedirect ||
+          (apiBase ? `${apiBase}/api/v1/integrations/${providerSlug}/callback` : '');
+        if (!clientId || !clientSecret || !redirectUri) return null;
+        return { clientId, clientSecret, redirectUri };
+      };
+
+      return {
+        postConnectUrl,
+        googleHealth: buildOAuth(
+          parsed.GOOGLE_HEALTH_CLIENT_ID,
+          parsed.GOOGLE_HEALTH_CLIENT_SECRET,
+          parsed.GOOGLE_HEALTH_REDIRECT_URI,
+          'google_health',
+        ),
+        withings: buildOAuth(
+          parsed.WITHINGS_CLIENT_ID,
+          parsed.WITHINGS_CLIENT_SECRET,
+          parsed.WITHINGS_REDIRECT_URI,
+          'withings',
+        ),
+        oura: buildOAuth(
+          parsed.OURA_CLIENT_ID,
+          parsed.OURA_CLIENT_SECRET,
+          parsed.OURA_REDIRECT_URI,
+          'oura',
+        ),
+        polar: buildOAuth(
+          parsed.POLAR_CLIENT_ID,
+          parsed.POLAR_CLIENT_SECRET,
+          parsed.POLAR_REDIRECT_URI,
+          'polar',
+        ),
+      };
+    })(),
   };
 }
 
@@ -180,6 +256,7 @@ export function buildLoggerOptions(
         '*.refreshToken',
         '*.accessToken',
         '*.resetCode',
+        '*.apiKey',
         '*.entries',
       ],
       censor: '[REDACTED]',

@@ -199,20 +199,22 @@ eas build --profile production --platform all
 
 ---
 
-## 4. Optional Strava OAuth v3 Setup
+## 4. Cloud Health Integrations (Full Stridekick Parity + Strava)
 
-Strava is completely optional and disabled until configured in `.env`:
+All cloud integrations extract strictly daily `{ date, steps, distance_meters }` in memory, encrypt tokens/keys with AES-256-GCM under self-only RLS, and never double-count across multiple devices on the same day.
 
-1. Create an API application at `https://www.strava.com/settings/api`.
-2. Set **Authorization Callback Domain** to `sc-api.prius.observer`.
-3. Add to your Unraid `.env` and restart the API container:
-   ```env
-   STRAVA_CLIENT_ID=<your-client-id>
-   STRAVA_CLIENT_SECRET=<your-client-secret>
-   STRAVA_REDIRECT_URI=https://sc-api.prius.observer/api/v1/strava/callback
-   STRAVA_POST_CONNECT_URL=https://sc.prius.observer/#/settings
-   ```
-4. **Athlete Cap Note:** New Strava API apps default to **1 connected athlete** (200 req/15 min, 2,000/day). Submit Strava's Developer Program athlete-limit increase request (~1–2 weeks) before inviting 50–500 people to connect Strava. Both the web and mobile Settings pages include the required `"Powered by Strava"` attribution.
+| Provider | Covers | Setup Needed |
+| :--- | :--- | :--- |
+| **Apple Health (HealthKit)** | iPhone, Apple Watch, iOS wearables | Built into `apps/mobile` (on-device read-only; no web API exists) |
+| **Google Health Connect** | Android, Samsung Health / Galaxy Watch, Xiaomi / Mi Fitness, Pixel Watch, WHOOP | Built into `apps/mobile` (on-device read-only; no web API exists) |
+| **Garmin Connect** | Forerunner, Fenix, Venu, Instinct, vívoactive, Lily | **Zero server setup!** Users generate a Personal API Key at `https://developer.garmin.com/gc-developer-program/personal/` and paste it in **Settings → Connected Devices** |
+| **Google Health API v4** | Fitbit (Charge/Versa/Sense/Inspire/Luxe), Pixel Watch, Google Health Cloud | Create OAuth client in Google Cloud Console with callback `https://sc-api.prius.observer/api/v1/integrations/google_health/callback`; set `GOOGLE_HEALTH_CLIENT_ID` & `GOOGLE_HEALTH_CLIENT_SECRET` |
+| **Withings** | ScanWatch, Steel HR, Pulse | Create app at `https://developer.withings.com/dashboard/` with callback `https://sc-api.prius.observer/api/v1/integrations/withings/callback`; set `WITHINGS_CLIENT_ID` & `WITHINGS_CLIENT_SECRET` |
+| **Oura Ring** | Oura Ring Gen 3 & 4 | Create app at `https://cloud.ouraring.com/oauth/applications` with callback `https://sc-api.prius.observer/api/v1/integrations/oura/callback`; set `OURA_CLIENT_ID` & `OURA_CLIENT_SECRET` |
+| **Polar AccessLink** | Polar Vantage, Pacer, Ignite, Grit X | Create client at `https://admin.polaraccesslink.com` with callback `https://sc-api.prius.observer/api/v1/integrations/polar/callback`; set `POLAR_CLIENT_ID` & `POLAR_CLIENT_SECRET` |
+| **Strava** | Walks, runs, trail runs, hikes (distance only) | Create app at `https://www.strava.com/settings/api` (Callback Domain: `sc-api.prius.observer`); set `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET`, `STRAVA_REDIRECT_URI` (note: request Strava's athlete-limit increase past the 1-athlete default) |
+
+Set `API_PUBLIC_URL=https://sc-api.prius.observer` and `WEB_POST_CONNECT_URL=https://sc.prius.observer/#/settings` in your Unraid `.env` along with any OAuth keys you enable, then restart the `api` container.
 
 ---
 

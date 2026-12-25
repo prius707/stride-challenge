@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../src/app.js';
 import { parseApiConfig, type ApiConfig } from '../../src/config/env.js';
+import type { CloudProviderRegistry } from '../../src/services/cloud-providers.js';
 import { hashPassword, type PasswordHashOptions } from '../../src/services/crypto.js';
 import type { StravaHttpClient } from '../../src/services/strava-client.js';
 import { InMemoryAppStore } from './in-memory-db.js';
@@ -30,6 +31,7 @@ export async function createTestApp(
   overrides: Partial<NodeJS.ProcessEnv> = {},
   initialNow: Date = new Date('2026-12-25T12:00:00Z'),
   stravaClient?: StravaHttpClient | null,
+  cloudProviders?: CloudProviderRegistry,
 ): Promise<TestAppContext> {
   let currentNow = initialNow;
   const getNow = () => currentNow;
@@ -62,6 +64,7 @@ export async function createTestApp(
     now: getNow,
     passwordHashOptions: FAST_TEST_ARGON2,
     stravaClient,
+    cloudProviders,
   });
 
   const loginRes = await app.inject({

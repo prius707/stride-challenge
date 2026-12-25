@@ -3,7 +3,10 @@ import type {
   AuthResponse,
   Challenge,
   ChallengeLeaderboardResponse,
+  CloudIntegrationProvider,
+  CloudOAuthProvider,
   DailyActivityRow,
+  IntegrationItem,
   PublicUser,
   StravaStatusResponse,
   StravaSyncResponse,
@@ -105,6 +108,33 @@ export const mobileApi = {
 
   disconnectStrava: () =>
     mobileApiClient.request<{ status: string; message: string }>('/api/v1/strava/disconnect', {
+      method: 'DELETE',
+    }),
+
+  // Unified Cloud Health Integrations
+  listIntegrations: () =>
+    mobileApiClient.request<{ integrations: IntegrationItem[] }>('/api/v1/integrations'),
+
+  getProviderConnectUrl: (provider: CloudOAuthProvider) =>
+    mobileApiClient.request<{ authorizeUrl: string }>(
+      `/api/v1/integrations/${provider}/connect-url`,
+      { method: 'POST', body: { platform: 'mobile' } },
+    ),
+
+  connectGarminKey: (apiKey: string) =>
+    mobileApiClient.request<{ connected: boolean; provider: 'garmin'; message: string }>(
+      '/api/v1/integrations/garmin/connect-key',
+      { method: 'POST', body: { apiKey } },
+    ),
+
+  syncProvider: (provider: CloudIntegrationProvider) =>
+    mobileApiClient.request<{ provider: string; syncedCount: number; syncedAt: string }>(
+      `/api/v1/integrations/${provider}/sync`,
+      { method: 'POST' },
+    ),
+
+  disconnectProvider: (provider: CloudIntegrationProvider) =>
+    mobileApiClient.request<{ status: string }>(`/api/v1/integrations/${provider}/disconnect`, {
       method: 'DELETE',
     }),
 };

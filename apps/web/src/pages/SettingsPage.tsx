@@ -1,19 +1,9 @@
-import {
-  Activity,
-  Download,
-  ExternalLink,
-  FlaskConical,
-  RefreshCw,
-  Save,
-  ShieldCheck,
-  Trash2,
-  Unlink,
-} from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Download, FlaskConical, Save, ShieldCheck, Trash2 } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { ApiError } from '../api/client.js';
 import { api } from '../api/endpoints.js';
-import type { StravaStatusResponse } from '../api/types.js';
+import { ConnectedDevicesPanel } from '../components/ConnectedDevicesPanel.js';
 import { useAuth } from '../context/AuthContext.js';
 import { downloadJsonFile, formatRelativeSyncTime } from '../lib/format.js';
 import { generateMockActivityEntries, type MockScenario } from '../lib/mock-health.js';
@@ -21,7 +11,6 @@ import { generateMockActivityEntries, type MockScenario } from '../lib/mock-heal
 export function SettingsPage() {
   const { user, mockSourceEnabled, refreshUser, clearSession } = useAuth();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
 
   const [displayName, setDisplayName] = useState(user?.displayName ?? '');
   const [savingProfile, setSavingProfile] = useState(false);
@@ -32,35 +21,12 @@ export function SettingsPage() {
   const [syncingMock, setSyncingMock] = useState(false);
   const [mockNotice, setMockNotice] = useState<string | null>(null);
 
-  const [stravaStatus, setStravaStatus] = useState<StravaStatusResponse | null>(null);
-  const [stravaBusy, setStravaBusy] = useState(false);
-  const [stravaNotice, setStravaNotice] = useState<string | null>(() => {
-    const param = searchParams.get('strava');
-    if (param === 'connected') return 'Connected to Strava! Tap "Sync Strava Now" to import recent walk/run/hike distance.';
-    if (param === 'denied') return 'Strava authorization was cancelled.';
-    if (param === 'upstream_error') return 'Strava could not complete authorization. Please try again.';
-    return null;
-  });
-
   const [exporting, setExporting] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
 
   const [deletePassword, setDeletePassword] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-
-  const loadStravaStatus = useCallback(async () => {
-    try {
-      const status = await api.getStravaStatus();
-      setStravaStatus(status);
-    } catch {
-      // Non-fatal if Strava is disabled or offline
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadStravaStatus();
-  }, [loadStravaStatus]);
 
   async function handleSaveProfile(event: FormEvent) {
     event.preventDefault();
@@ -96,73 +62,6 @@ export function SettingsPage() {
       );
     } finally {
       setSyncingMock(false);
-    }
-  }
-
-  async function handleConnectStrava() {
-    setStravaBusy(true);
-    setStravaNotice(null);
-    try {
-      const { authorizeUrl } = await api.getStravaConnectUrl();
-      window.location.assign(authorizeUrl);
-    } catch (err) {
-      setStravaNotice(err instanceof ApiError ? err.message : 'Could not start Strava OAuth');
-      setStravaBusy(false);
-    }
-  }
-
-  async function handleSyncStrava() {
-    setStravaBusy(true);
-    setStravaNotice(null);
-    try {
-      const res = await api.syncStrava();
-      await Promise.all([loadStravaStatus(), refreshUser()]);
-      const skippedNote =
-        res.skippedDates.length > 0
-          ? ` (${res.skippedDates.length} day(s) skipped to avoid double-counting Apple Health / Health Connect)`
-          : '';
-      setStravaNotice(
-        `Imported ${res.syncedCount} day(s) of walk/run/hike distance from Strava${skippedNote}.`,
-      );
-    } catch (err) {
-      setStravaNotice(err instanceof ApiError ? err.message : 'Strava sync failed');
-    } finally {
-      setStravaBusy(false);
-    }
-  }
-
-  async function handleToggleStravaFallback(checked: boolean) {
-    setStravaBusy(true);
-    setStravaNotice(null);
-    try {
-      const res = await api.updateStravaSettings(checked);
-      setStravaStatus((prev) =>
-        prev ? { ...prev, allowDistanceFallback: res.allowDistanceFallback } : prev,
-      );
-      setStravaNotice(
-        checked
-          ? 'Fallback enabled: on overlapping days, the higher distance between Strava and device health is used (never summed).'
-          : 'Strict mode enabled: Strava ignores any date that already has Apple Health or Health Connect data.',
-      );
-    } catch (err) {
-      setStravaNotice(err instanceof ApiError ? err.message : 'Could not update Strava setting');
-    } finally {
-      setStravaBusy(false);
-    }
-  }
-
-  async function handleDisconnectStrava() {
-    if (!window.confirm('Disconnect Strava and delete stored OAuth tokens?')) return;
-    setStravaBusy(true);
-    setStravaNotice(null);
-    try {
-      await api.disconnectStrava();
-      await loadStravaStatus();
-      setStravaNotice('Disconnected from Strava and deleted encrypted OAuth tokens.');
-    } catch (err) {
-      setStravaNotice(err instanceof ApiError ? err.message : 'Could not disconnect Strava');
-    } finally {
-      setStravaBusy(false);
     }
   }
 
@@ -208,12 +107,17 @@ export function SettingsPage() {
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Settings &amp; Data Control</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          Settings &amp; Connected Devices
+        </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Manage your leaderboard display name, optional Strava distance sync, JSON export, or
-          permanent account deletion.
+          Connect your fitness tracker or health cloud, edit your display name, export all stored
+          data, or permanently erase your account.
         </p>
       </div>
+
+      {/* Connected Devices & Health Sources Hub */}
+      <ConnectedDevicesPanel onSynced={refreshUser} />
 
       {/* Profile */}
       <form
@@ -223,7 +127,7 @@ export function SettingsPage() {
         <h2 className="text-base font-semibold text-slate-900">Pseudonymous Profile</h2>
         <p className="mt-1 text-xs text-slate-500">
           Username: <code className="font-mono font-semibold text-slate-700">@{user?.username}</code>{' '}
-          · Health source:{' '}
+          · Active source:{' '}
           <span className="font-medium text-slate-700">{user?.primaryHealthSource}</span> ·{' '}
           {formatRelativeSyncTime(user?.lastSyncedAt ?? null)}
         </p>
@@ -292,103 +196,6 @@ export function SettingsPage() {
         </div>
       )}
 
-      {/* Optional Strava OAuth v3 Integration */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Activity className="h-4 w-4 text-orange-600" />
-            <h2 className="text-base font-semibold text-slate-900">
-              Strava (Optional Distance Source)
-            </h2>
-          </div>
-          <span
-            className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-              stravaStatus?.connected
-                ? 'bg-emerald-100 text-emerald-800'
-                : stravaStatus?.enabled
-                  ? 'bg-orange-100 text-orange-800'
-                  : 'bg-slate-100 text-slate-600'
-            }`}
-          >
-            {stravaStatus?.connected
-              ? 'Connected'
-              : stravaStatus?.enabled
-                ? 'Ready to Connect'
-                : 'Not Configured on Server'}
-          </span>
-        </div>
-
-        <p className="mt-1 text-xs text-slate-600">
-          Extracts only daily walk/run/hike <code>distance</code> and <code>start_date_local</code>{' '}
-          in memory—GPS polylines, heart rate, and activity titles are discarded immediately and
-          never logged or stored.
-        </p>
-
-        {stravaStatus?.connected ? (
-          <div className="mt-4 space-y-3">
-            <div className="text-xs text-slate-500">
-              Strava sync status: {formatRelativeSyncTime(stravaStatus.lastSyncedAt)}
-            </div>
-
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-xl bg-slate-50 p-3 text-xs text-slate-700">
-              <input
-                type="checkbox"
-                disabled={stravaBusy}
-                checked={stravaStatus.allowDistanceFallback}
-                onChange={(e) => void handleToggleStravaFallback(e.target.checked)}
-                className="mt-0.5 h-4 w-4 accent-orange-600"
-              />
-              <span>
-                <strong>Use Strava distance fallback on overlapping days</strong> (takes the higher
-                distance between Apple Health/Health Connect and Strava—never sums or double-counts).
-              </span>
-            </label>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={stravaBusy}
-                onClick={() => void handleSyncStrava()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-orange-600 px-4 py-2 text-xs font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${stravaBusy ? 'animate-spin' : ''}`} />
-                Sync Strava Now (Last 14 Days)
-              </button>
-              <button
-                type="button"
-                disabled={stravaBusy}
-                onClick={() => void handleDisconnectStrava()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-              >
-                <Unlink className="h-3.5 w-3.5" />
-                Disconnect
-              </button>
-            </div>
-          </div>
-        ) : stravaStatus?.enabled ? (
-          <div className="mt-4">
-            <button
-              type="button"
-              disabled={stravaBusy}
-              onClick={() => void handleConnectStrava()}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#FC4C02] px-4 py-2 text-xs font-bold text-white shadow-2xs transition-opacity hover:opacity-90 disabled:opacity-50"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              Connect with Strava
-            </button>
-          </div>
-        ) : (
-          <p className="mt-3 text-xs text-slate-500">
-            Admin can enable Strava by setting <code>STRAVA_CLIENT_ID</code>,{' '}
-            <code>STRAVA_CLIENT_SECRET</code>, and <code>STRAVA_REDIRECT_URI</code> in the Unraid{' '}
-            <code>.env</code>.
-          </p>
-        )}
-
-        {stravaNotice && <p className="mt-3 text-xs text-slate-700">{stravaNotice}</p>}
-        <p className="mt-3 text-[11px] font-medium text-slate-400">Powered by Strava</p>
-      </div>
-
       {/* One-Tap Export My Data */}
       <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
         <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
@@ -397,8 +204,8 @@ export function SettingsPage() {
         </div>
         <p className="mt-1 text-xs text-slate-600">
           Download everything the server holds about your account—your pseudonymous profile,
-          challenge memberships, and all 7-column daily activity totals (automatically purged after
-          180 days).
+          connected tracker names (never tokens), challenge memberships, and all 7-column daily
+          activity totals (automatically purged after 180 days).
         </p>
         <div className="mt-4">
           <button
@@ -424,7 +231,7 @@ export function SettingsPage() {
           Permanently Delete Account &amp; Data
         </div>
         <p className="mt-1 text-xs text-rose-800">
-          No soft deletes: confirming your password immediately deauthorizes Strava (if connected)
+          No soft deletes: confirming your password immediately revokes connected cloud providers
           and cascade-deletes your user row, all daily step/distance totals, challenge memberships,
           locked standings, and active sessions.
         </p>

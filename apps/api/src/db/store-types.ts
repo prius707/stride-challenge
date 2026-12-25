@@ -3,6 +3,7 @@ import type {
   ChallengeMemberRole,
   ChallengeMetric,
   ChallengeMode,
+  CloudIntegrationProvider,
   DailyActivityEntry,
   DailyActivityRow,
   PrimaryHealthSource,
@@ -121,6 +122,11 @@ export interface UserDataExport {
     connected: boolean;
     lastSyncedAt: string | null;
   };
+  connectedProviders: Array<{
+    provider: CloudIntegrationProvider;
+    connectedAt: string;
+    lastSyncedAt: string | null;
+  }>;
   memberships: Array<{
     challengeId: string;
     challengeTitle: string;
@@ -159,6 +165,19 @@ export interface StravaConnectionRecord {
   expiresAt: string;
   scope: string;
   allowDistanceFallback: boolean;
+  lastSyncedAt: string | null;
+  connectedAt: string;
+}
+
+export interface ProviderConnectionRecord {
+  userId: string;
+  provider: CloudIntegrationProvider;
+  externalUserId: string | null;
+  accessTokenEnc: string | null;
+  refreshTokenEnc: string | null;
+  apiKeyEnc: string | null;
+  expiresAt: string | null;
+  scope: string | null;
   lastSyncedAt: string | null;
   connectedAt: string;
 }
@@ -353,4 +372,30 @@ export interface AppStore {
   ): Promise<StravaConnectionRecord | null>;
   touchStravaLastSynced(userId: string, syncedAt: Date): Promise<void>;
   deleteStravaConnection(userId: string): Promise<boolean>;
+
+  // Unified Cloud Health Integrations (Google Health/Fitbit, Garmin, Withings, Oura, Polar)
+  listProviderConnections(userId: string): Promise<ProviderConnectionRecord[]>;
+  getProviderConnection(
+    userId: string,
+    provider: CloudIntegrationProvider,
+  ): Promise<ProviderConnectionRecord | null>;
+  upsertProviderConnection(input: {
+    userId: string;
+    provider: CloudIntegrationProvider;
+    externalUserId?: string | null;
+    accessTokenEnc?: string | null;
+    refreshTokenEnc?: string | null;
+    apiKeyEnc?: string | null;
+    expiresAt?: Date | null;
+    scope?: string | null;
+  }): Promise<ProviderConnectionRecord>;
+  touchProviderLastSynced(
+    userId: string,
+    provider: CloudIntegrationProvider,
+    syncedAt: Date,
+  ): Promise<void>;
+  deleteProviderConnection(
+    userId: string,
+    provider: CloudIntegrationProvider,
+  ): Promise<boolean>;
 }

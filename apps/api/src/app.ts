@@ -8,9 +8,14 @@ import { registerActivityRoutes } from './routes/activity.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerChallengeRoutes } from './routes/challenges.js';
 import { registerHealthRoutes } from './routes/health.js';
+import { registerIntegrationRoutes } from './routes/integrations.js';
 import { registerAdminRoutes } from './routes/invites.js';
 import { registerMeRoutes } from './routes/me.js';
 import { registerStravaRoutes } from './routes/strava.js';
+import {
+  buildCloudProviderRegistry,
+  type CloudProviderRegistry,
+} from './services/cloud-providers.js';
 import type { PasswordHashOptions } from './services/crypto.js';
 import { StravaApiClient, type StravaHttpClient } from './services/strava-client.js';
 
@@ -20,6 +25,7 @@ export interface BuildAppOptions {
   now?: () => Date;
   passwordHashOptions?: PasswordHashOptions;
   stravaClient?: StravaHttpClient | null;
+  cloudProviders?: CloudProviderRegistry;
 }
 
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
@@ -34,6 +40,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
             redirectUri: config.strava.redirectUri,
           })
         : null;
+  const cloudProviders: CloudProviderRegistry =
+    options.cloudProviders ?? buildCloudProviderRegistry(config.integrations);
 
   const app = Fastify({
     logger: buildLoggerOptions(config),
@@ -82,10 +90,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   registerHealthRoutes(app, { store, config, now });
   registerAuthRoutes(app, { store, config, now, passwordHashOptions });
   registerAdminRoutes(app, { store, config, now });
-  registerMeRoutes(app, { store, config, stravaClient });
+  registerMeRoutes(app, { store, config, stravaClient, cloudProviders });
   registerActivityRoutes(app, { store, config, now });
   registerChallengeRoutes(app, { store, config, now });
   registerStravaRoutes(app, { store, config, stravaClient, now });
+  registerIntegrationRoutes(app, { store, config, providers: cloudProviders, now });
 
   app.setNotFoundHandler((_request, reply) => {
     return reply.code(404).send({

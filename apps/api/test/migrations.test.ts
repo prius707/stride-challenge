@@ -139,6 +139,18 @@ describe('PostgreSQL schema & privacy invariants (0001_initial.sql)', () => {
     expect(sql).toContain('ON daily_activity (user_id, activity_date)');
     expect(sql).toContain('INCLUDE (steps, distance_meters, source, synced_at)');
   });
+
+  it('enforces self-only RLS and zero PII on 0002_cloud_integrations.sql while keeping daily_activity at 7 columns', async () => {
+    const sql = await readFile(
+      path.join(getDefaultMigrationsDir(), '0002_cloud_integrations.sql'),
+      'utf8',
+    );
+    expect(sql).toContain('ALTER TABLE provider_connections ENABLE ROW LEVEL SECURITY;');
+    expect(sql).toContain('ALTER TABLE provider_connections FORCE ROW LEVEL SECURITY;');
+    expect(sql).toContain('REFERENCES users(id) ON DELETE CASCADE');
+    expect(sql).not.toMatch(/ALTER TABLE daily_activity\s+ADD COLUMN/i);
+    expect(sql.toLowerCase()).not.toMatch(/\b(email|first_name|last_name|avatar)\b/);
+  });
 });
 
 describe('Migration runner', () => {

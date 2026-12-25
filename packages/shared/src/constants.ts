@@ -16,17 +16,38 @@ export const DEFAULT_LEADERBOARD_PAGE_SIZE = 25;
 export const MAX_LEADERBOARD_PAGE_SIZE = 100;
 export const SYNC_LOG_MAX_ENTRIES = 5;
 
-export const ACTIVITY_SOURCES = ['healthkit', 'health_connect', 'strava', 'mock'] as const;
-export type ActivitySource = (typeof ACTIVITY_SOURCES)[number];
-
-export const PRIMARY_HEALTH_SOURCES = [
-  'none',
+export const ACTIVITY_SOURCES = [
   'healthkit',
   'health_connect',
+  'google_health',
+  'garmin',
+  'withings',
+  'oura',
+  'polar',
   'strava',
   'mock',
 ] as const;
+export type ActivitySource = (typeof ACTIVITY_SOURCES)[number];
+
+export const PRIMARY_HEALTH_SOURCES = ['none', ...ACTIVITY_SOURCES] as const;
 export type PrimaryHealthSource = (typeof PRIMARY_HEALTH_SOURCES)[number];
+
+export const CLOUD_OAUTH_PROVIDERS = [
+  'google_health',
+  'withings',
+  'oura',
+  'polar',
+] as const;
+export type CloudOAuthProvider = (typeof CLOUD_OAUTH_PROVIDERS)[number];
+
+export const CLOUD_INTEGRATION_PROVIDERS = [
+  'google_health',
+  'garmin',
+  'withings',
+  'oura',
+  'polar',
+] as const;
+export type CloudIntegrationProvider = (typeof CLOUD_INTEGRATION_PROVIDERS)[number];
 
 export const CHALLENGE_MODES = ['leaderboard', 'target', 'streak', 'group_goal'] as const;
 export type ChallengeMode = (typeof CHALLENGE_MODES)[number];
