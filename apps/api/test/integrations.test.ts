@@ -312,4 +312,91 @@ describe('Unified Cloud Integrations HTTP Routes & Multi-Device Anti-Double-Coun
     expect(revokedTokens).toEqual(['gh-access-2']);
     expect(await ctx.store.listProviderConnections(user.userId)).toEqual([]);
   });
+
+  it('uses client localDate for cloud sync backfill window while preserving UTC fallback', async () => {
+    const observedRanges: Array<{ startDate: string; endDate: string; serverTodayUtc: string }> = [];
+
+    const fakeRegistry: CloudProviderRegistry = {
+      oauth: {},
+      garmin: {
+        exchangePersonalApiKey: async () => ({
+          accessToken: 'garmin-local-date-token',
+          expiresAt: new Date('2026-12-26T12:00:00Z'),
+        }),
+        fetchDailyTotals: async (_token, range) => {
+          observedRanges.push({
+            startDate: range.startDate,
+            endDate: range.endDate,
+            serverTodayUtc: range.serverTodayUtc,
+          });
+          return [{ date: range.endDate, steps: 6_500, distance_meters: 4_800 }];
+        },
+      },
+    };
+
+    // Server UTC time is 2026-12-25 12:00 UTC
+    ctx = await createTestApp({}, new Date('2026-12-25T12:00:00Z'), null, fakeRegistry);
+    const user = await ctx.createInviteAndSignup({
+      username: 'tz_syncer',
+      displayName: 'Timezone Syncer',
+    });
+
+    const connectRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/integrations/garmin/connect-key',
+      headers: { authorization: `Bearer ${user.accessToken}` },
+      payload: { apiKey: 'garmin-personal-key-tz-123456' },
+    });
+    expect(connectRes.statusCode).toBe(200);
+
+    // 1. Existing client omitting localDate falls back to UTC today (2026-12-25)
+    const utcRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/integrations/garmin/sync',
+      headers: { authorization: `Bearer ${user.accessToken}` },
+    });
+    expect(utcRes.statusCode).toBe(200);
+
+    // 2. UTC+14 client sends localDate 2026-12-26 in JSON body
+    const plus14Res = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/integrations/garmin/sync',
+      headers: { authorization: `Bearer ${user.accessToken}` },
+      payload: { localDate: '2026-12-26' },
+    });
+    expect(plus14Res.statusCode).toBe(200);
+
+    // 3. UTC-12 client sends localDate 2026-12-24 via query string
+    const minus12Res = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/integrations/garmin/sync?localDate=2026-12-24',
+      headers: { authorization: `Bearer ${user.accessToken}` },
+    });
+    expect(minus12Res.statusCode).toBe(200);
+
+    expect(observedRanges).toEqual([
+      { startDate: '2026-12-12', endDate: '2026-12-25', serverTodayUtc: '2026-12-25' },
+      { startDate: '2026-12-13', endDate: '2026-12-26', serverTodayUtc: '2026-12-25' },
+      { startDate: '2026-12-11', endDate: '2026-12-24', serverTodayUtc: '2026-12-25' },
+    ]);
+
+    // 4. Future localDate beyond +1 day timezone buffer is rejected with 400
+    const futureRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/integrations/garmin/sync',
+      headers: { authorization: `Bearer ${user.accessToken}` },
+      payload: { localDate: '2026-12-28' },
+    });
+    expect(futureRes.statusCode).toBe(400);
+    expect(futureRes.json().error).toBe('INVALID_LOCAL_DATE');
+
+    // 5. Malformed localDate is rejected with 400
+    const badFormatRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/integrations/garmin/sync',
+      headers: { authorization: `Bearer ${user.accessToken}` },
+      payload: { localDate: 'not-a-date' },
+    });
+    expect(badFormatRes.statusCode).toBe(400);
+  });
 });

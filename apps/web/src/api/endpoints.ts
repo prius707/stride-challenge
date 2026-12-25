@@ -1,12 +1,13 @@
-import type {
-  ActivitySource,
-  ChallengeMetric,
-  ChallengeMode,
-  CloudIntegrationProvider,
-  CloudOAuthProvider,
-  DailyActivityEntry,
-  DailyActivityRow,
-  PrimaryHealthSource,
+import {
+  formatLocalCalendarDate,
+  type ActivitySource,
+  type ChallengeMetric,
+  type ChallengeMode,
+  type CloudIntegrationProvider,
+  type CloudOAuthProvider,
+  type DailyActivityEntry,
+  type DailyActivityRow,
+  type PrimaryHealthSource,
 } from '@stride/shared';
 import { apiClient } from './client.js';
 import type {
@@ -242,9 +243,13 @@ export const api = {
       },
     ),
 
-  syncProvider: (provider: CloudIntegrationProvider) =>
+  syncProvider: (
+    provider: CloudIntegrationProvider,
+    localDate: string = formatLocalCalendarDate(new Date()),
+  ) =>
     apiClient.request<CloudSyncResponse>(`/api/v1/integrations/${provider}/sync`, {
       method: 'POST',
+      body: { localDate },
     }),
 
   disconnectProvider: (provider: CloudIntegrationProvider) =>

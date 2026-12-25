@@ -19,6 +19,16 @@
     },
     "test": {
       "dependsOn": ["^build"],
+      "env": [
+        "STRIDE_PG_TEST",
+        "POSTGRES_HOST",
+        "POSTGRES_PORT",
+        "POSTGRES_DB",
+        "POSTGRES_OWNER_USER",
+        "POSTGRES_OWNER_PASSWORD",
+        "POSTGRES_APP_USER",
+        "POSTGRES_APP_PASSWORD"
+      ],
       "outputs": []
     },
     "dev": {

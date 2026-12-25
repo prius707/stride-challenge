@@ -1,9 +1,11 @@
 import {
   CLOUD_INTEGRATION_PROVIDERS,
   CLOUD_OAUTH_PROVIDERS,
+  CalendarDateSchema,
   SYNC_BACKFILL_DAYS,
   addCalendarDays,
   formatUtcCalendarDate,
+  validateActivityDateWindow,
   type CloudIntegrationProvider,
   type CloudOAuthProvider,
 } from '@stride/shared';
@@ -40,6 +42,14 @@ const OAuthCallbackQuerySchema = z.object({
   code: z.string().min(1).optional(),
   state: z.string().min(1).optional(),
   error: z.string().optional(),
+});
+
+const CloudSyncBodySchema = z.strictObject({
+  localDate: CalendarDateSchema.optional(),
+});
+
+const CloudSyncQuerySchema = z.object({
+  localDate: CalendarDateSchema.optional(),
 });
 
 const REFRESH_BUFFER_MS = 5 * 60_000;
@@ -347,6 +357,16 @@ export function registerIntegrationRoutes(
         });
       }
 
+      const bodyParsed = CloudSyncBodySchema.safeParse(request.body ?? {});
+      if (!bodyParsed.success) {
+        return sendValidationError(reply, bodyParsed.error);
+      }
+
+      const queryParsed = CloudSyncQuerySchema.safeParse(request.query ?? {});
+      if (!queryParsed.success) {
+        return sendValidationError(reply, queryParsed.error);
+      }
+
       const provider: CloudIntegrationProvider = providerParsed.data;
       const userId = request.auth!.userId;
       const conn = await deps.store.getProviderConnection(userId, provider);
@@ -359,10 +379,26 @@ export function registerIntegrationRoutes(
 
       const now = getNow();
       const serverTodayUtc = formatUtcCalendarDate(now);
-      const startDate = addCalendarDays(serverTodayUtc, -(SYNC_BACKFILL_DAYS - 1));
+      const requestedLocalDate = bodyParsed.data.localDate ?? queryParsed.data.localDate;
+      if (requestedLocalDate) {
+        const windowCheck = validateActivityDateWindow(
+          requestedLocalDate,
+          serverTodayUtc,
+          deps.config.retentionDays,
+        );
+        if (!windowCheck.valid) {
+          return reply.code(400).send({
+            error: 'INVALID_LOCAL_DATE',
+            message: windowCheck.message,
+          });
+        }
+      }
+
+      const endDate = requestedLocalDate ?? serverTodayUtc;
+      const startDate = addCalendarDays(endDate, -(SYNC_BACKFILL_DAYS - 1));
       const range = {
         startDate,
-        endDate: serverTodayUtc,
+        endDate,
         serverTodayUtc,
         retentionDays: deps.config.retentionDays,
       };

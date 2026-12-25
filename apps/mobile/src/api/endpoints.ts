@@ -1,3 +1,4 @@
+import { formatLocalCalendarDate } from '@stride/shared';
 import { mobileApiClient } from './client.js';
 import type {
   AuthResponse,
@@ -127,10 +128,13 @@ export const mobileApi = {
       { method: 'POST', body: { apiKey } },
     ),
 
-  syncProvider: (provider: CloudIntegrationProvider) =>
+  syncProvider: (
+    provider: CloudIntegrationProvider,
+    localDate: string = formatLocalCalendarDate(new Date()),
+  ) =>
     mobileApiClient.request<{ provider: string; syncedCount: number; syncedAt: string }>(
       `/api/v1/integrations/${provider}/sync`,
-      { method: 'POST' },
+      { method: 'POST', body: { localDate } },
     ),
 
   disconnectProvider: (provider: CloudIntegrationProvider) =>

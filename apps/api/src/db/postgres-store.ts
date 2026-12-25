@@ -372,6 +372,49 @@ export class PostgresAppStore implements AppStore {
     }
   }
 
+  async consumePasswordResetTokenAndUpdatePassword(input: {
+    userId: string;
+    tokenHash: string;
+    newPasswordHash: string;
+    now: Date;
+  }): Promise<boolean> {
+    const nowIso = input.now.toISOString();
+    const client = await this.appPool.connect();
+    try {
+      await client.query('BEGIN');
+      const consumed = await client.query<{ id: string }>(
+        `UPDATE password_reset_tokens
+         SET used_at = $3
+         WHERE user_id = $1
+           AND token_hash = $2
+           AND used_at IS NULL
+           AND expires_at > $3
+         RETURNING id`,
+        [input.userId, input.tokenHash, nowIso],
+      );
+      if (consumed.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return false;
+      }
+
+      await client.query(
+        'UPDATE users SET password_hash = $2, updated_at = $3 WHERE id = $1',
+        [input.userId, input.newPasswordHash, nowIso],
+      );
+      await client.query(
+        'UPDATE refresh_tokens SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL',
+        [input.userId, nowIso],
+      );
+      await client.query('COMMIT');
+      return true;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async deleteUserCascade(userId: string): Promise<boolean> {
     return withUserContext(this.appPool, userId, async (client) => {
       const res = await client.query<{ id: string }>(
