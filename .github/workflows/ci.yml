@@ -14,6 +14,20 @@ jobs:
   verify:
     name: Typecheck, Lint, Test & Build
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: stride
+          POSTGRES_USER: stride_owner
+          POSTGRES_PASSWORD: stride-owner-ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U stride_owner -d stride"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -36,7 +50,16 @@ jobs:
       - name: Lint
         run: pnpm lint
 
-      - name: Run unit tests
+      - name: Run unit and Postgres RLS integration tests
+        env:
+          STRIDE_PG_TEST: "1"
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_PORT: "5432"
+          POSTGRES_DB: stride
+          POSTGRES_OWNER_USER: stride_owner
+          POSTGRES_OWNER_PASSWORD: stride-owner-ci-password
+          POSTGRES_APP_USER: stride_app
+          POSTGRES_APP_PASSWORD: stride-app-ci-password
         run: pnpm test
 
       - name: Build workspaces
