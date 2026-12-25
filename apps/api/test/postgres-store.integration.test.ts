@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { addCalendarDays, formatUtcCalendarDate } from '@stride/shared';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../src/db/migrate.js';
@@ -254,13 +255,22 @@ describe.skipIf(!enabled)('PostgresAppStore integration', () => {
       now: new Date(),
     });
 
+    // Keep the challenge joinable and activity dates inside the DB trigger window
+    // regardless of the calendar day CI happens to run.
+    const today = formatUtcCalendarDate(new Date());
+    const startDate = addCalendarDays(today, -10);
+    const endDate = today;
+    const beforeWindow = addCalendarDays(startDate, -2);
+    const inWindow = addCalendarDays(today, -2);
+    const afterWindow = addCalendarDays(today, 1);
+
     const created = await store.createChallenge(alice.id, {
       title: 'RLS Window Cup',
       description: null,
       mode: 'leaderboard',
       metric: 'steps',
-      startDate: '2026-12-10',
-      endDate: '2026-12-20',
+      startDate,
+      endDate,
       gracePeriodHours: 48,
       targetValue: null,
       isTeamBased: false,
@@ -269,12 +279,12 @@ describe.skipIf(!enabled)('PostgresAppStore integration', () => {
     await store.joinChallengeByCode(bob.id, created.challenge.joinCode, null, new Date());
 
     await store.upsertDailyActivity(alice.id, 'healthkit', [
-      { date: '2026-12-05', steps: 4_000, distance_meters: 3_000 },
-      { date: '2026-12-15', steps: 8_000, distance_meters: 6_000 },
-      { date: '2026-12-22', steps: 5_000, distance_meters: 3_500 },
+      { date: beforeWindow, steps: 4_000, distance_meters: 3_000 },
+      { date: inWindow, steps: 8_000, distance_meters: 6_000 },
+      { date: afterWindow, steps: 5_000, distance_meters: 3_500 },
     ]);
     await store.upsertDailyActivity(bob.id, 'healthkit', [
-      { date: '2026-12-15', steps: 7_000, distance_meters: 5_000 },
+      { date: inWindow, steps: 7_000, distance_meters: 5_000 },
     ]);
 
     await store.upsertProviderConnection({
@@ -301,14 +311,14 @@ describe.skipIf(!enabled)('PostgresAppStore integration', () => {
       );
       return res.rows;
     });
-    expect(bobSeesAlice).toEqual([{ activity_date: '2026-12-15', steps: 8_000 }]);
+    expect(bobSeesAlice).toEqual([{ activity_date: inWindow, steps: 8_000 }]);
 
     await expect(
       withUserContext(appPool, bob.id, async (client) => {
         await client.query(
           `INSERT INTO daily_activity (user_id, activity_date, steps, distance_meters, source)
-           VALUES ($1, '2026-12-16', 1, 1, 'healthkit')`,
-          [alice.id],
+           VALUES ($1, $2::date, 1, 1, 'healthkit')`,
+          [alice.id, inWindow],
         );
       }),
     ).rejects.toThrow();
@@ -316,11 +326,11 @@ describe.skipIf(!enabled)('PostgresAppStore integration', () => {
     const widened = await store.getChallengeActivitiesForMember(
       bob.id,
       created.challenge.id,
-      '2026-12-01',
-      '2026-12-31',
+      addCalendarDays(today, -30),
+      addCalendarDays(today, 10),
     );
-    expect(widened.map((row) => row.activity_date).sort()).toEqual(['2026-12-15', '2026-12-15']);
-    expect(widened.every((row) => row.activity_date >= '2026-12-10' && row.activity_date <= '2026-12-20')).toBe(
+    expect(widened.map((row) => row.activity_date).sort()).toEqual([inWindow, inWindow]);
+    expect(widened.every((row) => row.activity_date >= startDate && row.activity_date <= endDate)).toBe(
       true,
     );
 
