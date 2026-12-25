@@ -26,6 +26,7 @@
     "preview": {
       "distribution": "internal",
       "env": {
+        "EXPO_PUBLIC_API_URL": "https://sc-api.prius.observer",
         "EXPO_PUBLIC_ENABLE_MOCK_HEALTH": "false"
       },
       "android": {
@@ -35,6 +36,7 @@
     "production": {
       "autoIncrement": true,
       "env": {
+        "EXPO_PUBLIC_API_URL": "https://sc-api.prius.observer",
         "EXPO_PUBLIC_ENABLE_MOCK_HEALTH": "false"
       }
     }

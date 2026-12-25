@@ -5,13 +5,14 @@
     <title>Redirecting — Stride Challenge</title>
     <script>
       // GitHub Pages SPA fallback: preserve deep-link paths by forwarding into HashRouter.
+      // Handles both custom root domains (https://sc.prius.observer/...) and *.github.io/<repo>/...
       (function () {
         var loc = window.location;
-        var path = loc.pathname;
-        var segments = path.split('/').filter(Boolean);
-        // Project pages sit under /<repo>/...; keep repo prefix if present.
-        var base = segments.length > 1 ? '/' + segments[0] + '/' : '/';
-        var route = segments.length > 1 ? '/' + segments.slice(1).join('/') : '/';
+        var segments = loc.pathname.split('/').filter(Boolean);
+        var isGithubProjectPage = loc.hostname.endsWith('.github.io') && segments.length > 0;
+        var base = isGithubProjectPage ? '/' + segments[0] + '/' : '/';
+        var routeSegments = isGithubProjectPage ? segments.slice(1) : segments;
+        var route = '/' + routeSegments.join('/');
         var target = loc.origin + base + '#' + route + loc.search;
         loc.replace(target);
       })();

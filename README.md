@@ -55,16 +55,21 @@ stride-challenge/
 
 ## 1. Self-Hosting on Unraid (Docker Compose)
 
+### Domain Topology (`prius.observer` on Cloudflare)
+- **Companion Web App (GitHub Pages):** `https://sc.prius.observer` (`apps/web/public/CNAME`)
+- **Unraid Backend API (Cloudflare Tunnel / SWAG):** `https://sc-api.prius.observer`
+  - *Why `sc-api.prius.observer` instead of `api.sc.prius.observer`?* Cloudflare's free Universal SSL wildcard covers `*.prius.observer` (1 level deep) automatically at `$0/mo`, whereas two-level subdomains (`*.*.prius.observer`) require Advanced Certificate Manager.
+
 ### Prerequisites
 - Unraid with the **Docker Compose Manager** plugin (or SSH access with `docker compose`).
-- A reverse proxy (**SWAG** or **Cloudflare Tunnel**) handling HTTPS for your API domain (e.g., `https://api.yourdomain.com`).
+- A reverse proxy (**Cloudflare Tunnel** or **SWAG**) routing `https://sc-api.prius.observer` to port `3001`.
 
 ### Step-by-Step Unraid Deployment
 
 1. **Clone the repo and create the single persistent `/data` directory on Unraid:**
    ```bash
    mkdir -p /mnt/user/appdata/stride-challenge/data
-   git clone https://github.com/<your-username>/stride-challenge.git /mnt/user/appdata/stride-challenge/repo
+   git clone https://github.com/prius707/stride-challenge.git /mnt/user/appdata/stride-challenge/repo
    cd /mnt/user/appdata/stride-challenge/repo
    ```
 
@@ -79,8 +84,8 @@ stride-challenge/
    ```
    Edit `.env` and configure:
    - `UNRAID_DATA_DIR=/mnt/user/appdata/stride-challenge/data`
-   - `CORS_ORIGINS=https://<your-github-username>.github.io` (comma-separated, no trailing slashes)
-   - `TRUST_PROXY=true` (required behind SWAG / Cloudflare Tunnel so rate limiting uses the real client IP)
+   - `CORS_ORIGINS=https://sc.prius.observer` (comma-separated, no trailing slashes)
+   - `TRUST_PROXY=true` (required behind Cloudflare Tunnel / SWAG so rate limiting uses the real client IP)
    - `ALLOW_MOCK_SOURCE=false` (keep `false` in production)
    - First boot only: set `BOOTSTRAP_ADMIN_USERNAME`, `BOOTSTRAP_ADMIN_PASSWORD`, and `BOOTSTRAP_ADMIN_DISPLAY_NAME` so the server creates your initial admin account on first startup (you can clear `BOOTSTRAP_ADMIN_PASSWORD` afterward).
 
@@ -96,15 +101,20 @@ stride-challenge/
    # {"status":"ok","db":"ok","mockSourceEnabled":false,"stravaEnabled":false,...}
    ```
 
-### Reverse Proxy Setup
+### Reverse Proxy Setup (`sc-api.prius.observer`)
 
-#### Option A: SWAG (LinuxServer Nginx)
-Create `/mnt/user/appdata/swag/nginx/proxy-confs/stride-api.subdomain.conf`:
+#### Option A: Cloudflare Tunnel (`cloudflared` — Recommended)
+In **Zero Trust → Networks → Tunnels → Public Hostname**:
+- **Subdomain:** `sc-api` | **Domain:** `prius.observer` (`https://sc-api.prius.observer`)
+- **Service:** `http://<UNRAID_LAN_IP>:3001`
+
+#### Option B: SWAG (LinuxServer Nginx)
+Create `/mnt/user/appdata/swag/nginx/proxy-confs/sc-api.subdomain.conf`:
 ```nginx
 server {
     listen 443 ssl;
     listen [::]:443 ssl;
-    server_name api.yourdomain.com;
+    server_name sc-api.prius.observer;
 
     include /config/nginx/ssl.conf;
     client_max_body_size 128k;
@@ -120,11 +130,6 @@ server {
 ```
 Reload SWAG (`docker restart swag`).
 
-#### Option B: Cloudflare Tunnel (`cloudflared`)
-In **Zero Trust → Networks → Tunnels → Public Hostname**:
-- **Hostname:** `api.yourdomain.com`
-- **Service:** `http://<UNRAID_LAN_IP>:3001`
-
 ### Backup & Restore (Single Volume)
 Because PostgreSQL stores its data cluster inside `/mnt/user/appdata/stride-challenge/data/postgres`, you can take clean logical backups at any time:
 ```bash
@@ -137,18 +142,20 @@ docker compose exec -T postgres pg_restore -U stride_owner -d stride --clean --i
 
 ---
 
-## 2. Companion Web App Deployment (GitHub Pages)
+## 2. Companion Web App Deployment (`https://sc.prius.observer` on GitHub Pages)
 
-The static Vite + React SPA (`apps/web`) deploys automatically via [`.github/workflows/deploy-web.yml`](./.github/workflows/deploy-web.yml):
+The static Vite + React SPA (`apps/web`) includes [`apps/web/public/CNAME`](./apps/web/public/CNAME) (`sc.prius.observer`) and deploys automatically via [`.github/workflows/deploy-web.yml`](./.github/workflows/deploy-web.yml):
 
-1. Push this repository to GitHub.
-2. In GitHub **Settings → Secrets and variables → Actions → Variables**, create:
-   - `VITE_API_URL` = `https://api.yourdomain.com` (your HTTPS Unraid API URL, no trailing slash)
-3. In GitHub **Settings → Pages**, set **Source** to **GitHub Actions**.
-4. Ensure your `.env` on Unraid includes `https://<your-github-username>.github.io` in `CORS_ORIGINS`.
-5. Push to `main` (or trigger the workflow manually under **Actions → Deploy Web App to GitHub Pages**).
+1. Push this repository to GitHub (`prius707/stride-challenge`).
+2. In Cloudflare DNS for `prius.observer`, add:
+   - **Type:** `CNAME` | **Name:** `sc` | **Target:** `prius707.github.io` | **Proxy status:** DNS only (grey cloud) while GitHub Pages issues its TLS cert (you can keep DNS-only or switch to Proxied + Full Strict SSL afterward).
+3. In GitHub **Settings → Pages**:
+   - Set **Source** to **GitHub Actions**.
+   - Set **Custom domain** to `sc.prius.observer` and enable **Enforce HTTPS**.
+4. (Optional override) In GitHub **Settings → Secrets and variables → Actions → Variables**, set `VITE_API_URL=https://sc-api.prius.observer` (the workflow already defaults to `https://sc-api.prius.observer`).
+5. Ensure your `.env` on Unraid includes `https://sc.prius.observer` in `CORS_ORIGINS`.
    - Your public Privacy Policy URL for Apple & Google store reviews will be live at:
-     `https://<your-github-username>.github.io/<repo-name>/#/privacy`
+     `https://sc.prius.observer/#/privacy`
 
 ---
 
@@ -174,21 +181,21 @@ cd apps/mobile
 # Custom development client (for debugging on physical devices)
 eas build --profile development --platform all
 
-# Direct-install Android APK (works with Health Connect immediately, no Play Store review needed)
+# Direct-install Android APK (points at https://sc-api.prius.observer via eas.json)
 eas build --profile preview --platform android
 
 # Production builds for TestFlight & Google Play Closed Testing
-EXPO_PUBLIC_API_URL=https://api.yourdomain.com eas build --profile production --platform all
+eas build --profile production --platform all
 ```
 
 ### Manual Platform Checklists
 - **Apple Developer / iOS TestFlight:**
   1. Active **Apple Developer Program ($99/yr)** account (required to sign `com.apple.developer.healthkit`).
   2. Enable the **HealthKit** capability for your bundle ID (`com.stridechallenge.app` or your custom `IOS_BUNDLE_ID`).
-  3. In App Store Connect, add your GitHub Pages Privacy Policy URL (`.../#/privacy`), declare App Privacy (*Health & Fitness — Not Linked to Identity / Not Used for Tracking*), and invite friends/coworkers via TestFlight (Internal: up to 100; External: up to 10,000, ~24–48h Beta App Review).
+  3. In App Store Connect, add your Privacy Policy URL (`https://sc.prius.observer/#/privacy`), declare App Privacy (*Health & Fitness — Not Linked to Identity / Not Used for Tracking*), and invite friends/coworkers via TestFlight (Internal: up to 100; External: up to 10,000, ~24–48h Beta App Review).
 - **Google Play Console / Android Health Connect:**
   1. For small private groups, distribute the `.apk` from `eas build --profile preview --platform android` directly (Android 14+ has Health Connect built in; Android 8–13 installs Google's Health Connect app from the Play Store).
-  2. For Google Play Closed Testing / Production ($25 one-time fee), complete **Policy → App content → Health apps**, declare strictly `READ_STEPS` and `READ_DISTANCE`, link your GitHub Pages Privacy Policy URL, and attach a brief screen recording of the permission prompt + Privacy & Sync Log screen.
+  2. For Google Play Closed Testing / Production ($25 one-time fee), complete **Policy → App content → Health apps**, declare strictly `READ_STEPS` and `READ_DISTANCE`, link `https://sc.prius.observer/#/privacy`, and attach a brief screen recording of the permission prompt + Privacy & Sync Log screen.
 
 ---
 
@@ -197,13 +204,13 @@ EXPO_PUBLIC_API_URL=https://api.yourdomain.com eas build --profile production --
 Strava is completely optional and disabled until configured in `.env`:
 
 1. Create an API application at `https://www.strava.com/settings/api`.
-2. Set **Authorization Callback Domain** to your Unraid API hostname (e.g., `api.yourdomain.com`).
+2. Set **Authorization Callback Domain** to `sc-api.prius.observer`.
 3. Add to your Unraid `.env` and restart the API container:
    ```env
    STRAVA_CLIENT_ID=<your-client-id>
    STRAVA_CLIENT_SECRET=<your-client-secret>
-   STRAVA_REDIRECT_URI=https://api.yourdomain.com/api/v1/strava/callback
-   STRAVA_POST_CONNECT_URL=https://<your-github-username>.github.io/<repo-name>/#/settings
+   STRAVA_REDIRECT_URI=https://sc-api.prius.observer/api/v1/strava/callback
+   STRAVA_POST_CONNECT_URL=https://sc.prius.observer/#/settings
    ```
 4. **Athlete Cap Note:** New Strava API apps default to **1 connected athlete** (200 req/15 min, 2,000/day). Submit Strava's Developer Program athlete-limit increase request (~1–2 weeks) before inviting 50–500 people to connect Strava. Both the web and mobile Settings pages include the required `"Powered by Strava"` attribution.
 

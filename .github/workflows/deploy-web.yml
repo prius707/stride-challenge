@@ -42,7 +42,7 @@ jobs:
 
       - name: Build @stride/shared and @stride/web
         env:
-          VITE_API_URL: ${{ vars.VITE_API_URL }}
+          VITE_API_URL: ${{ vars.VITE_API_URL || 'https://sc-api.prius.observer' }}
           VITE_ENABLE_MOCK_HEALTH: "false"
         run: pnpm --filter @stride/web... build
 
