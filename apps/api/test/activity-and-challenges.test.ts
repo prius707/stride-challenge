@@ -377,4 +377,83 @@ describe('Activity Sync, Source Precedence, Challenges, Teams & Finalizer', () =
       rank: 2,
     });
   });
+
+  it('freezes every group-goal contributor even when membership exceeds the 100-row leaderboard page cap', async () => {
+    ctx = await createTestApp({}, new Date('2026-12-06T18:00:00Z'));
+    const organizer = await ctx.createInviteAndSignup({
+      username: 'goal_org',
+      displayName: 'Goal Organizer',
+    });
+
+    const createRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/challenges',
+      headers: { authorization: `Bearer ${organizer.accessToken}` },
+      payload: {
+        title: 'Office Step Drive',
+        mode: 'group_goal',
+        metric: 'steps',
+        startDate: '2026-12-01',
+        endDate: '2026-12-05',
+        gracePeriodHours: 24,
+        targetValue: 50_000,
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const { challenge } = createRes.json() as { challenge: { id: string; joinCode: string } };
+
+    await ctx.store.upsertDailyActivity(organizer.userId, 'healthkit', [
+      { date: '2026-12-02', steps: 4_000, distance_meters: 3_000 },
+    ]);
+
+    for (let i = 1; i <= 120; i += 1) {
+      const invite = await ctx.store.createInviteCode({
+        code: `GG-${String(i).padStart(3, '0')}`,
+        label: null,
+        createdBy: ctx.adminUserId,
+        maxUses: 1,
+        expiresAt: null,
+      });
+      const member = await ctx.store.signupWithInvite({
+        inviteCode: invite.code,
+        username: `goal_member_${i}`,
+        displayName: `Goal Member ${i}`,
+        passwordHash: 'unused-test-hash',
+        now: new Date('2026-12-06T18:00:00Z'),
+      });
+      await ctx.store.joinChallengeByCode(
+        member.id,
+        challenge.joinCode,
+        null,
+        new Date('2026-12-06T18:00:00Z'),
+      );
+      await ctx.store.upsertDailyActivity(member.id, 'healthkit', [
+        { date: '2026-12-02', steps: 1_000 + i, distance_meters: 800 },
+      ]);
+    }
+
+    const lockTime = new Date('2026-12-07T12:05:00Z');
+    ctx.setNow(lockTime);
+    const lockedRun = await finalizeExpiredChallenges(ctx.store, { now: lockTime });
+    expect(lockedRun.finalizedChallengeIds).toEqual([challenge.id]);
+
+    const frozen = await ctx.store.getFinalStandingsForMember(organizer.userId, challenge.id);
+    expect(frozen).toHaveLength(121);
+
+    const frozenRes = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/challenges/${challenge.id}/leaderboard?page=1&pageSize=25`,
+      headers: { authorization: `Bearer ${organizer.accessToken}` },
+    });
+    expect(frozenRes.statusCode).toBe(200);
+    const frozenBody = frozenRes.json() as {
+      isFrozen: boolean;
+      leaderboard: { totalItems: number; items: unknown[] };
+      groupGoalSummary: { participantCount: number; groupTotal: number } | null;
+    };
+    expect(frozenBody.isFrozen).toBe(true);
+    expect(frozenBody.leaderboard.totalItems).toBe(121);
+    expect(frozenBody.leaderboard.items).toHaveLength(25);
+    expect(frozenBody.groupGoalSummary?.participantCount).toBe(121);
+  });
 });

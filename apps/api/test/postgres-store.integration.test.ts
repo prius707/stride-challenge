@@ -1,0 +1,167 @@
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { runMigrations } from '../src/db/migrate.js';
+import { PostgresAppStore } from '../src/db/postgres-store.js';
+
+const enabled = process.env.STRIDE_PG_TEST === '1';
+
+describe.skipIf(!enabled)('PostgresAppStore integration', () => {
+  const ownerConfig = {
+    host: process.env.POSTGRES_HOST ?? '127.0.0.1',
+    port: Number.parseInt(process.env.POSTGRES_PORT ?? '5432', 10),
+    database: process.env.POSTGRES_DB ?? 'stride',
+    user: process.env.POSTGRES_OWNER_USER ?? 'stride_owner',
+    password: process.env.POSTGRES_OWNER_PASSWORD ?? '',
+  };
+
+  let ownerPool: pg.Pool;
+  let appPool: pg.Pool;
+  let store: PostgresAppStore;
+
+  beforeAll(async () => {
+    ownerPool = new pg.Pool({ ...ownerConfig, max: 4 });
+    const client = await ownerPool.connect();
+    try {
+      await runMigrations(client, {
+        appRolePassword: process.env.POSTGRES_APP_PASSWORD ?? 'stride-app-password',
+      });
+    } finally {
+      client.release();
+    }
+
+    appPool = new pg.Pool({
+      host: ownerConfig.host,
+      port: ownerConfig.port,
+      database: ownerConfig.database,
+      user: process.env.POSTGRES_APP_USER ?? 'stride_app',
+      password: process.env.POSTGRES_APP_PASSWORD ?? 'stride-app-password',
+      max: 4,
+    });
+    store = new PostgresAppStore(appPool, ownerPool);
+  });
+
+  afterAll(async () => {
+    await Promise.all([appPool?.end(), ownerPool?.end()]);
+  });
+
+  it('returns challenge activity only to members and hides it from outsiders', async () => {
+    const suffix = randomUUID().slice(0, 8);
+    const admin = await store.createBootstrapAdmin({
+      username: `pg_admin_${suffix}`,
+      displayName: 'PG Admin',
+      passwordHash: 'hash',
+    });
+    const inviteA = await store.createInviteCode({
+      code: `PGA-${suffix}`,
+      label: null,
+      createdBy: admin.id,
+      maxUses: 1,
+      expiresAt: null,
+    });
+    const inviteB = await store.createInviteCode({
+      code: `PGB-${suffix}`,
+      label: null,
+      createdBy: admin.id,
+      maxUses: 1,
+      expiresAt: null,
+    });
+    const member = await store.signupWithInvite({
+      inviteCode: inviteA.code,
+      username: `pg_member_${suffix}`,
+      displayName: 'PG Member',
+      passwordHash: 'hash',
+      now: new Date(),
+    });
+    const outsider = await store.signupWithInvite({
+      inviteCode: inviteB.code,
+      username: `pg_outsider_${suffix}`,
+      displayName: 'PG Outsider',
+      passwordHash: 'hash',
+      now: new Date(),
+    });
+
+    const created = await store.createChallenge(member.id, {
+      title: 'PG Privacy Cup',
+      description: null,
+      mode: 'leaderboard',
+      metric: 'steps',
+      startDate: '2026-12-01',
+      endDate: '2026-12-25',
+      gracePeriodHours: 48,
+      targetValue: null,
+      isTeamBased: false,
+      joinCode: `CHPG${suffix}`.slice(0, 16),
+    });
+
+    await store.upsertDailyActivity(member.id, 'healthkit', [
+      { date: '2026-12-20', steps: 9_000, distance_meters: 6_500 },
+    ]);
+
+    const visible = await store.getChallengeActivitiesForMember(
+      member.id,
+      created.challenge.id,
+      '2026-12-01',
+      '2026-12-25',
+    );
+    expect(visible).toHaveLength(1);
+    expect(visible[0]?.steps).toBe(9_000);
+
+    const hidden = await store.getChallengeActivitiesForMember(
+      outsider.id,
+      created.challenge.id,
+      '2026-12-01',
+      '2026-12-25',
+    );
+    expect(hidden).toEqual([]);
+  });
+
+  it('rotates a refresh token only once under concurrent reuse', async () => {
+    const suffix = randomUUID().slice(0, 8);
+    const admin = await store.createBootstrapAdmin({
+      username: `pg_admin_rot_${suffix}`,
+      displayName: 'PG Admin Rot',
+      passwordHash: 'hash',
+    });
+    const invite = await store.createInviteCode({
+      code: `PGR-${suffix}`,
+      label: null,
+      createdBy: admin.id,
+      maxUses: 1,
+      expiresAt: null,
+    });
+
+    const user = await store.signupWithInvite({
+      inviteCode: invite.code,
+      username: `pg_rotate_${suffix}`,
+      displayName: 'PG Rotate',
+      passwordHash: 'hash',
+      now: new Date(),
+    });
+    const original = await store.createRefreshToken({
+      userId: user.id,
+      tokenHash: `orig-${suffix}`,
+      tokenFamily: randomUUID(),
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+
+    const [first, second] = await Promise.all([
+      store.rotateRefreshToken({
+        oldTokenId: original.id,
+        userId: user.id,
+        newTokenHash: `next-a-${suffix}`,
+        tokenFamily: original.tokenFamily,
+        expiresAt: new Date(Date.now() + 86_400_000),
+      }),
+      store.rotateRefreshToken({
+        oldTokenId: original.id,
+        userId: user.id,
+        newTokenHash: `next-b-${suffix}`,
+        tokenFamily: original.tokenFamily,
+        expiresAt: new Date(Date.now() + 86_400_000),
+      }),
+    ]);
+
+    expect([first, second].filter((token) => token !== null)).toHaveLength(1);
+  });
+});

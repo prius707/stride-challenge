@@ -2,10 +2,10 @@ import {
   RETENTION_DAYS,
   addCalendarDays,
   getChallengeLifecycle,
+  rankGroupGoalContributors,
   rankLeaderboardEntries,
   rankStreakEntries,
   rankTargetEntries,
-  scoreGroupGoal,
   type ActivitySample,
   type ChallengeParticipant,
 } from '@stride/shared';
@@ -120,16 +120,15 @@ export async function finalizeExpiredChallenges(
         break;
       }
       case 'group_goal': {
-        const group = scoreGroupGoal({
+        const group = rankGroupGoalContributors({
           participants,
           activities,
           startDate: challenge.startDate,
           endDate: challenge.endDate,
           metric: challenge.metric,
           targetValue: challenge.targetValue!,
-          pagination: { page: 1, pageSize: Math.max(1, participants.length) },
         });
-        standings = group.contributors.items.map((entry) => ({
+        standings = group.rankedContributors.map((entry) => ({
           userId: entry.userId,
           teamId: entry.teamId,
           rank: entry.rank,

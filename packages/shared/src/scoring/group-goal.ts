@@ -16,7 +16,14 @@ export interface GroupGoalScoreInput extends BaseChallengeScoreInput {
   targetValue: number;
 }
 
-export function scoreGroupGoal(input: GroupGoalScoreInput): GroupGoalScoreResult {
+export interface GroupGoalRankResult {
+  summary: GroupGoalSummary;
+  rankedContributors: GroupGoalContributorEntry[];
+}
+
+export function rankGroupGoalContributors(
+  input: Omit<GroupGoalScoreInput, 'currentUserId' | 'pagination'>,
+): GroupGoalRankResult {
   if (!Number.isFinite(input.targetValue) || input.targetValue <= 0) {
     throw new RangeError(`targetValue must be positive, received ${input.targetValue}`);
   }
@@ -73,6 +80,11 @@ export function scoreGroupGoal(input: GroupGoalScoreInput): GroupGoalScoreResult
     participantCount: input.participants.length,
   };
 
+  return { summary, rankedContributors };
+}
+
+export function scoreGroupGoal(input: GroupGoalScoreInput): GroupGoalScoreResult {
+  const { summary, rankedContributors } = rankGroupGoalContributors(input);
   return {
     summary,
     contributors: paginateRankedEntries(
