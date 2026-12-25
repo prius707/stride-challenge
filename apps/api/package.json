@@ -1,0 +1,27 @@
+{
+  "name": "@stride/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"import('node:fs').then(fs=>fs.cpSync('src/db/migrations','dist/db/migrations',{recursive:true}))\"",
+    "typecheck": "tsc -p tsconfig.typecheck.json --noEmit",
+    "lint": "eslint src test",
+    "test": "vitest run",
+    "db:migrate": "tsx src/db/migrate-cli.ts up",
+    "db:migrate:status": "tsx src/db/migrate-cli.ts status",
+    "clean": "rm -rf dist coverage"
+  },
+  "dependencies": {
+    "@stride/shared": "workspace:*",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@stride/tsconfig": "workspace:*",
+    "@types/node": "^22.15.3",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.16",
+    "typescript": "~5.9.3",
+    "vitest": "^5.1.2"
+  }
+}
