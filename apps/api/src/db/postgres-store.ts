@@ -121,7 +121,13 @@ interface RawUserRow {
   last_synced_at: Date | string | null;
   created_at: Date | string;
   updated_at: Date | string;
+  token_version: number | string;
 }
+
+const USER_RETURNING_COLUMNS =
+  'id, username, display_name, password_hash, role, primary_health_source, last_synced_at, created_at, updated_at, token_version';
+const USER_PUBLIC_RETURNING_COLUMNS =
+  "id, username, display_name, '' AS password_hash, role, primary_health_source, last_synced_at, created_at, updated_at, token_version";
 
 function mapUser(row: RawUserRow): UserRecord {
   return {
@@ -134,11 +140,12 @@ function mapUser(row: RawUserRow): UserRecord {
     lastSyncedAt: toIsoOrNull(row.last_synced_at),
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
+    tokenVersion: Number(row.token_version ?? 0),
   };
 }
 
 export function toPublicUser(user: UserRecord): PublicUser {
-  const { passwordHash: _ignored, ...rest } = user;
+  const { passwordHash: _passwordHash, tokenVersion: _tokenVersion, ...rest } = user;
   return rest;
 }
 
@@ -240,7 +247,7 @@ export class PostgresAppStore implements AppStore {
     const res = await this.ownerPool.query<RawUserRow>(
       `INSERT INTO users (username, display_name, password_hash, role)
        VALUES ($1, $2, $3, 'admin')
-       RETURNING id, username, display_name, password_hash, role, primary_health_source, last_synced_at, created_at, updated_at`,
+       RETURNING ${USER_RETURNING_COLUMNS}`,
       [input.username, input.displayName, input.passwordHash],
     );
     return mapUser(res.rows[0]!);
@@ -248,7 +255,7 @@ export class PostgresAppStore implements AppStore {
 
   async findUserByUsername(username: string): Promise<UserRecord | null> {
     const res = await this.appPool.query<RawUserRow>(
-      `SELECT id, username, display_name, password_hash, role, primary_health_source, last_synced_at, created_at, updated_at
+      `SELECT ${USER_RETURNING_COLUMNS}
        FROM users
        WHERE username = $1`,
       [username],
@@ -258,7 +265,7 @@ export class PostgresAppStore implements AppStore {
 
   async findUserById(userId: string): Promise<UserRecord | null> {
     const res = await this.appPool.query<RawUserRow>(
-      `SELECT id, username, display_name, password_hash, role, primary_health_source, last_synced_at, created_at, updated_at
+      `SELECT ${USER_RETURNING_COLUMNS}
        FROM users
        WHERE id = $1`,
       [userId],
@@ -268,7 +275,7 @@ export class PostgresAppStore implements AppStore {
 
   async listUsersDirectory(): Promise<PublicUser[]> {
     const res = await this.appPool.query<RawUserRow>(
-      `SELECT id, username, display_name, '' AS password_hash, role, primary_health_source, last_synced_at, created_at, updated_at
+      `SELECT ${USER_PUBLIC_RETURNING_COLUMNS}
        FROM users
        ORDER BY created_at ASC`,
     );
@@ -304,7 +311,7 @@ export class PostgresAppStore implements AppStore {
       const userRes = await client.query<RawUserRow>(
         `INSERT INTO users (username, display_name, password_hash, role)
          VALUES ($1, $2, $3, 'member')
-         RETURNING id, username, display_name, password_hash, role, primary_health_source, last_synced_at, created_at, updated_at`,
+         RETURNING ${USER_RETURNING_COLUMNS}`,
         [input.username, input.displayName, input.passwordHash],
       );
 
@@ -332,7 +339,7 @@ export class PostgresAppStore implements AppStore {
            primary_health_source = COALESCE($3, primary_health_source),
            updated_at = now()
        WHERE id = $1
-       RETURNING id, username, display_name, '' AS password_hash, role, primary_health_source, last_synced_at, created_at, updated_at`,
+       RETURNING ${USER_PUBLIC_RETURNING_COLUMNS}`,
       [userId, patch.displayName ?? null, patch.primaryHealthSource ?? null],
     );
     if (!res.rows[0]) {
@@ -350,7 +357,7 @@ export class PostgresAppStore implements AppStore {
     try {
       await client.query('BEGIN');
       await client.query(
-        'UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1',
+        'UPDATE users SET password_hash = $2, token_version = token_version + 1, updated_at = now() WHERE id = $1',
         [userId, newPasswordHash],
       );
       if (resetTokenId) {
@@ -398,7 +405,7 @@ export class PostgresAppStore implements AppStore {
       }
 
       await client.query(
-        'UPDATE users SET password_hash = $2, updated_at = $3 WHERE id = $1',
+        'UPDATE users SET password_hash = $2, token_version = token_version + 1, updated_at = $3 WHERE id = $1',
         [input.userId, input.newPasswordHash, nowIso],
       );
       await client.query(
@@ -798,7 +805,7 @@ export class PostgresAppStore implements AppStore {
   async exportUserData(userId: string): Promise<UserDataExport | null> {
     return withUserContext(this.appPool, userId, async (client) => {
       const userRes = await client.query<RawUserRow>(
-        `SELECT id, username, display_name, '' AS password_hash, role, primary_health_source, last_synced_at, created_at, updated_at
+        `SELECT ${USER_PUBLIC_RETURNING_COLUMNS}
          FROM users
          WHERE id = $1`,
         [userId],

@@ -367,6 +367,14 @@ describe('Auth, Invite Codes, Admin Reset & One-Tap Data Control', () => {
     });
     expect(oldSession.statusCode).toBe(401);
 
+    // Prior access token is also rejected after password reset
+    const staleAccess = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/me',
+      headers: { authorization: `Bearer ${user.accessToken}` },
+    });
+    expect(staleAccess.statusCode).toBe(401);
+
     // Login works with new password only
     const loginNew = await ctx.app.inject({
       method: 'POST',

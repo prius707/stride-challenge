@@ -98,6 +98,7 @@ export class InMemoryAppStore implements AppStore {
       lastSyncedAt: null,
       createdAt: nowIso,
       updatedAt: nowIso,
+      tokenVersion: 0,
     };
     this.users.set(user.id, user);
     return user;
@@ -155,6 +156,7 @@ export class InMemoryAppStore implements AppStore {
       lastSyncedAt: null,
       createdAt: nowIso,
       updatedAt: nowIso,
+      tokenVersion: 0,
     };
     this.users.set(user.id, user);
     return user;
@@ -185,6 +187,7 @@ export class InMemoryAppStore implements AppStore {
 
     const nowIso = this.nowFn().toISOString();
     user.passwordHash = newPasswordHash;
+    user.tokenVersion += 1;
     user.updatedAt = nowIso;
 
     if (resetTokenId) {
@@ -226,6 +229,7 @@ export class InMemoryAppStore implements AppStore {
     const nowIso = input.now.toISOString();
     matched.usedAt = nowIso;
     user.passwordHash = input.newPasswordHash;
+    user.tokenVersion += 1;
     user.updatedAt = nowIso;
 
     for (const rt of this.refreshTokens.values()) {
@@ -794,6 +798,12 @@ export class InMemoryAppStore implements AppStore {
       return [];
     }
 
+    const challenge = this.challenges.get(challengeId);
+    if (!challenge) return [];
+
+    const windowStart = startDate < challenge.startDate ? challenge.startDate : startDate;
+    const windowEnd = endDate > challenge.endDate ? challenge.endDate : endDate;
+
     const memberIds = new Set(
       [...this.memberships.values()]
         .filter((m) => m.challengeId === challengeId)
@@ -803,8 +813,8 @@ export class InMemoryAppStore implements AppStore {
     return [...this.activities.values()].filter(
       (row) =>
         memberIds.has(row.user_id) &&
-        row.activity_date >= startDate &&
-        row.activity_date <= endDate,
+        row.activity_date >= windowStart &&
+        row.activity_date <= windowEnd,
     );
   }
 

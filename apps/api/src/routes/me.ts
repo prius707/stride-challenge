@@ -33,7 +33,7 @@ export function registerMeRoutes(
     cloudProviders?: CloudProviderRegistry;
   },
 ): void {
-  const requireAuth = createRequireAuth(deps.config);
+  const requireAuth = createRequireAuth(deps.config, deps.store);
 
   app.get('/api/v1/me', { preHandler: [requireAuth] }, async (request, reply) => {
     const user = await deps.store.findUserById(request.auth!.userId);

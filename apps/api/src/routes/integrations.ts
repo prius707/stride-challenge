@@ -69,7 +69,7 @@ export function registerIntegrationRoutes(
   },
 ): void {
   const getNow = deps.now ?? (() => new Date());
-  const requireAuth = createRequireAuth(deps.config);
+  const requireAuth = createRequireAuth(deps.config, deps.store);
 
   const cloudSyncRateLimit = {
     max: deps.config.rateLimits.sync.max,

@@ -46,7 +46,7 @@ export function registerStravaRoutes(
   },
 ): void {
   const getNow = deps.now ?? (() => new Date());
-  const requireAuth = createRequireAuth(deps.config);
+  const requireAuth = createRequireAuth(deps.config, deps.store);
 
   const stravaSyncRateLimit = {
     max: deps.config.rateLimits.stravaSync.max,

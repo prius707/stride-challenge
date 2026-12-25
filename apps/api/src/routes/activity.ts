@@ -22,7 +22,7 @@ export function registerActivityRoutes(
   deps: { store: AppStore; config: ApiConfig; now?: () => Date },
 ): void {
   const getNow = deps.now ?? (() => new Date());
-  const requireAuth = createRequireAuth(deps.config);
+  const requireAuth = createRequireAuth(deps.config, deps.store);
 
   const syncRateLimit = {
     max: deps.config.rateLimits.sync.max,

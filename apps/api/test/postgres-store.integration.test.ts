@@ -3,6 +3,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../src/db/migrate.js';
 import { PostgresAppStore } from '../src/db/postgres-store.js';
+import { withUserContext } from '../src/db/rls.js';
 
 const enabled = process.env.STRIDE_PG_TEST === '1';
 
@@ -214,5 +215,119 @@ describe.skipIf(!enabled)('PostgresAppStore integration', () => {
     expect([first, second].filter(Boolean)).toHaveLength(1);
     const updated = await store.findUserById(user.id);
     expect(updated?.passwordHash).toBe(first ? 'hash-winner-a' : 'hash-winner-b');
+    expect(updated?.tokenVersion).toBe(1);
+  });
+
+  it('enforces RLS tenant isolation for activity, membership, and provider credentials', async () => {
+    const suffix = randomUUID().slice(0, 8);
+    const admin = await store.createBootstrapAdmin({
+      username: `pg_admin_rls_${suffix}`,
+      displayName: 'PG Admin RLS',
+      passwordHash: 'hash',
+    });
+    const inviteA = await store.createInviteCode({
+      code: `RLSA-${suffix}`,
+      label: null,
+      createdBy: admin.id,
+      maxUses: 1,
+      expiresAt: null,
+    });
+    const inviteB = await store.createInviteCode({
+      code: `RLSB-${suffix}`,
+      label: null,
+      createdBy: admin.id,
+      maxUses: 1,
+      expiresAt: null,
+    });
+    const alice = await store.signupWithInvite({
+      inviteCode: inviteA.code,
+      username: `pg_alice_${suffix}`,
+      displayName: 'PG Alice',
+      passwordHash: 'hash',
+      now: new Date(),
+    });
+    const bob = await store.signupWithInvite({
+      inviteCode: inviteB.code,
+      username: `pg_bob_${suffix}`,
+      displayName: 'PG Bob',
+      passwordHash: 'hash',
+      now: new Date(),
+    });
+
+    const created = await store.createChallenge(alice.id, {
+      title: 'RLS Window Cup',
+      description: null,
+      mode: 'leaderboard',
+      metric: 'steps',
+      startDate: '2026-12-10',
+      endDate: '2026-12-20',
+      gracePeriodHours: 48,
+      targetValue: null,
+      isTeamBased: false,
+      joinCode: `CHRLS${suffix}`.slice(0, 16),
+    });
+    await store.joinChallengeByCode(bob.id, created.challenge.joinCode, null, new Date());
+
+    await store.upsertDailyActivity(alice.id, 'healthkit', [
+      { date: '2026-12-05', steps: 4_000, distance_meters: 3_000 },
+      { date: '2026-12-15', steps: 8_000, distance_meters: 6_000 },
+      { date: '2026-12-22', steps: 5_000, distance_meters: 3_500 },
+    ]);
+    await store.upsertDailyActivity(bob.id, 'healthkit', [
+      { date: '2026-12-15', steps: 7_000, distance_meters: 5_000 },
+    ]);
+
+    await store.upsertProviderConnection({
+      userId: alice.id,
+      provider: 'garmin',
+      externalUserId: 'garmin-alice',
+      accessTokenEnc: null,
+      refreshTokenEnc: null,
+      apiKeyEnc: 'enc-alice',
+      expiresAt: null,
+      scope: null,
+    });
+
+    const unscoped = await appPool.query('SELECT id FROM daily_activity');
+    expect(unscoped.rows).toEqual([]);
+
+    const bobSeesAlice = await withUserContext(appPool, bob.id, async (client) => {
+      const res = await client.query<{ activity_date: string; steps: number }>(
+        `SELECT activity_date::text AS activity_date, steps
+         FROM daily_activity
+         WHERE user_id = $1
+         ORDER BY activity_date ASC`,
+        [alice.id],
+      );
+      return res.rows;
+    });
+    expect(bobSeesAlice).toEqual([{ activity_date: '2026-12-15', steps: 8_000 }]);
+
+    await expect(
+      withUserContext(appPool, bob.id, async (client) => {
+        await client.query(
+          `INSERT INTO daily_activity (user_id, activity_date, steps, distance_meters, source)
+           VALUES ($1, '2026-12-16', 1, 1, 'healthkit')`,
+          [alice.id],
+        );
+      }),
+    ).rejects.toThrow();
+
+    const widened = await store.getChallengeActivitiesForMember(
+      bob.id,
+      created.challenge.id,
+      '2026-12-01',
+      '2026-12-31',
+    );
+    expect(widened.map((row) => row.activity_date).sort()).toEqual(['2026-12-15', '2026-12-15']);
+    expect(widened.every((row) => row.activity_date >= '2026-12-10' && row.activity_date <= '2026-12-20')).toBe(
+      true,
+    );
+
+    const bobProviderRows = await withUserContext(appPool, bob.id, async (client) => {
+      const res = await client.query('SELECT user_id FROM provider_connections');
+      return res.rows;
+    });
+    expect(bobProviderRows).toEqual([]);
   });
 });
