@@ -163,6 +163,17 @@ describe('PostgreSQL schema & privacy invariants (0001_initial.sql)', () => {
     expect(sql).toContain('GRANT EXECUTE ON FUNCTION get_challenge_activities_for_member');
     expect(sql).not.toMatch(/ALTER TABLE daily_activity\s+ADD COLUMN/i);
   });
+
+  it('adds a partial index on refresh_tokens(token_family) for family revocation in 0004', async () => {
+    const sql = await readFile(
+      path.join(getDefaultMigrationsDir(), '0004_refresh_tokens_family_index.sql'),
+      'utf8',
+    );
+    expect(sql).toContain('CREATE INDEX IF NOT EXISTS idx_refresh_tokens_family_active');
+    expect(sql).toContain('ON refresh_tokens (token_family)');
+    expect(sql).toContain('WHERE revoked_at IS NULL');
+    expect(sql).not.toMatch(/ALTER TABLE daily_activity\s+ADD COLUMN/i);
+  });
 });
 
 describe('Migration runner', () => {
