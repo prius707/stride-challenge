@@ -82,7 +82,7 @@ pnpm db:migrate:status
 ## Milestone Status
 
 - [x] **Milestone 1 (PR #1):** Monorepo foundation, Unraid Docker Compose, PostgreSQL 16 schema + RLS migration runner, `packages/shared` schemas & 5 scoring domains with Vitest suite.
-- [ ] **Milestone 2 (PR #2):** Unraid Fastify API (`apps/api`) — auth, 14-day sync, challenges/teams/paginated leaderboards, export/delete, 180-day `VACUUM FULL` cron.
+- [x] **Milestone 2 (PR #2):** Unraid Fastify API (`apps/api`) — auth, 14-day sync, challenges/teams/paginated leaderboards, export/delete, 180-day `VACUUM FULL` cron.
 - [ ] **Milestone 3 (PR #3):** Companion Web SPA (`apps/web`) + GitHub Pages Actions workflow.
 - [ ] **Milestone 4 (PR #4):** Mobile app (`apps/mobile`) — Expo Dev Client, Mock provider, Privacy & Sync Log, HealthKit & Health Connect.
 - [ ] **Milestone 5 (PR #5):** Optional Strava OAuth v3 + full production Unraid / EAS runbook.

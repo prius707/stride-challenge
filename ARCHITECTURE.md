@@ -1,6 +1,6 @@
 # Architecture & Technical Design — Private Step & Distance Challenge Platform
 
-> **Status:** Approved — Milestone 1 complete  
+> **Status:** Approved — Milestone 2 complete  
 > **Target Scale:** 50–500 private users (friends & coworkers)  
 > **Hosting Model:** Self-hosted backend on Unraid (Docker Compose, single `/data` volume) + static web SPA on GitHub Pages + native iOS/Android Expo Dev Client apps
 

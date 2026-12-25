@@ -1,3 +1,5 @@
+export { buildApp, type BuildAppOptions } from './app.js';
+export { buildLoggerOptions, parseApiConfig, type ApiConfig } from './config/env.js';
 export {
   buildAppDbConfig,
   buildOwnerDbConfig,
@@ -23,3 +25,24 @@ export {
   type RunMigrationsOptions,
   type RunMigrationsResult,
 } from './db/migrate.js';
+export {
+  PostgresAppStore,
+  toPublicUser,
+  UPSERT_PRIMARY_ACTIVITY_SQL,
+  UPSERT_STRAVA_FALLBACK_SQL,
+  UPSERT_STRAVA_STRICT_SQL,
+} from './db/postgres-store.js';
+export * from './db/store-types.js';
+export {
+  finalizeExpiredChallenges,
+  scheduleFinalizerJob,
+  type FinalizerRunResult,
+} from './jobs/finalize.js';
+export {
+  runRetentionPurge,
+  scheduleRetentionJob,
+  type RetentionClientLike,
+  type RetentionPurgeOptions,
+  type RetentionPurgeResult,
+} from './jobs/retention.js';
+export * from './services/crypto.js';

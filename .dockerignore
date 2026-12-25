@@ -1,0 +1,14 @@
+.git/
+.github/
+.turbo/
+.local-data/
+.expo/
+node_modules/
+**/node_modules/
+**/dist/
+**/coverage/
+.env
+.env.*
+!.env.example
+*.md
+*.log

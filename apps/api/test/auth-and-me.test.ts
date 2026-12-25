@@ -1,0 +1,323 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { createTestApp, type TestAppContext } from './helpers/test-app.js';
+
+describe('Auth, Invite Codes, Admin Reset & One-Tap Data Control', () => {
+  let ctx: TestAppContext;
+
+  afterEach(async () => {
+    if (ctx) await ctx.app.close();
+  });
+
+  it('enforces invite-only pseudonymous signup (rejects email, revoked/exhausted invites, duplicate usernames)', async () => {
+    ctx = await createTestApp();
+
+    // Non-admin cannot create invite codes
+    const unauthInvite = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/invites',
+      payload: { maxUses: 1 },
+    });
+    expect(unauthInvite.statusCode).toBe(401);
+
+    // Admin mints a single-use invite code
+    const inviteRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/invites',
+      headers: { authorization: `Bearer ${ctx.adminAccessToken}` },
+      payload: { label: 'Friends Batch', maxUses: 1, expiresInDays: 7 },
+    });
+    expect(inviteRes.statusCode).toBe(201);
+    const { invite } = inviteRes.json() as { invite: { id: string; code: string } };
+
+    // Rejects signup carrying an unexpected `email` field (zero-PII enforcement)
+    const emailAttempt = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/signup',
+      payload: {
+        inviteCode: invite.code,
+        username: 'walker_one',
+        displayName: 'Walker One',
+        password: 'strong-passphrase-1',
+        email: 'no-pii@example.com',
+      },
+    });
+    expect(emailAttempt.statusCode).toBe(400);
+
+    // Valid pseudonymous signup succeeds
+    const signupRes = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/signup',
+      payload: {
+        inviteCode: invite.code,
+        username: 'Walker_One',
+        displayName: 'Walker One',
+        password: 'strong-passphrase-1',
+      },
+    });
+    expect(signupRes.statusCode).toBe(201);
+    const signedUp = signupRes.json() as {
+      accessToken: string;
+      refreshToken: string;
+      user: { id: string; username: string; role: string };
+    };
+    expect(signedUp.user.role).toBe('member');
+
+    // Member gets 403 on admin routes
+    const memberAdminAttempt = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/invites',
+      headers: { authorization: `Bearer ${signedUp.accessToken}` },
+    });
+    expect(memberAdminAttempt.statusCode).toBe(403);
+
+    // Exhausted invite code is rejected
+    const exhaustedAttempt = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/signup',
+      payload: {
+        inviteCode: invite.code,
+        username: 'walker_two',
+        displayName: 'Walker Two',
+        password: 'strong-passphrase-2',
+      },
+    });
+    expect(exhaustedAttempt.statusCode).toBe(400);
+    expect(exhaustedAttempt.json().error).toBe('INVALID_INVITE');
+
+    // Multi-use invite rejects case-insensitive duplicate username (`walker_one`)
+    const invite2Res = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/invites',
+      headers: { authorization: `Bearer ${ctx.adminAccessToken}` },
+      payload: { maxUses: 5 },
+    });
+    const invite2 = invite2Res.json().invite as { id: string; code: string };
+
+    const dupUser = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/signup',
+      payload: {
+        inviteCode: invite2.code,
+        username: 'walker_one',
+        displayName: 'Duplicate',
+        password: 'strong-passphrase-2',
+      },
+    });
+    expect(dupUser.statusCode).toBe(409);
+    expect(dupUser.json().error).toBe('USERNAME_TAKEN');
+
+    // Revoking an invite immediately blocks further signups
+    const revokeRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/invites/${invite2.id}/revoke`,
+      headers: { authorization: `Bearer ${ctx.adminAccessToken}` },
+    });
+    expect(revokeRes.statusCode).toBe(200);
+
+    const revokedAttempt = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/signup',
+      payload: {
+        inviteCode: invite2.code,
+        username: 'walker_three',
+        displayName: 'Walker Three',
+        password: 'strong-passphrase-3',
+      },
+    });
+    expect(revokedAttempt.statusCode).toBe(400);
+  });
+
+  it('rotates refresh tokens and revokes entire token family on reuse detection', async () => {
+    ctx = await createTestApp();
+    const user = await ctx.createInviteAndSignup({
+      username: 'rotator',
+      displayName: 'Token Rotator',
+    });
+
+    // Legitimate rotation: RT1 -> RT2
+    const refresh1 = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/refresh',
+      payload: { refreshToken: user.refreshToken },
+    });
+    expect(refresh1.statusCode).toBe(200);
+    const { refreshToken: rt2 } = refresh1.json() as { refreshToken: string };
+    expect(rt2).not.toBe(user.refreshToken);
+
+    // Replay of already-rotated RT1 triggers TOKEN_REUSE_DETECTED and revokes RT2 too!
+    const replayAttempt = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/refresh',
+      payload: { refreshToken: user.refreshToken },
+    });
+    expect(replayAttempt.statusCode).toBe(401);
+    expect(replayAttempt.json().error).toBe('TOKEN_REUSE_DETECTED');
+
+    // RT2 from the compromised family must now also fail
+    const compromisedFollowup = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/refresh',
+      payload: { refreshToken: rt2 },
+    });
+    expect(compromisedFollowup.statusCode).toBe(401);
+  });
+
+  it('supports email-free admin password reset codes and revokes all prior refresh tokens', async () => {
+    ctx = await createTestApp();
+    const user = await ctx.createInviteAndSignup({
+      username: 'forgetful',
+      displayName: 'Forgetful Friend',
+      password: 'old-password-123',
+    });
+
+    const resetCodeRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/users/${user.userId}/reset-code`,
+      headers: { authorization: `Bearer ${ctx.adminAccessToken}` },
+    });
+    expect(resetCodeRes.statusCode).toBe(201);
+    const { resetCode } = resetCodeRes.json() as { resetCode: string };
+
+    // Reset password using one-time code
+    const applyReset = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/reset-password',
+      payload: {
+        username: 'forgetful',
+        resetCode,
+        newPassword: 'brand-new-password-456',
+      },
+    });
+    expect(applyReset.statusCode).toBe(200);
+
+    // Replaying same one-time code fails
+    const replayReset = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/reset-password',
+      payload: {
+        username: 'forgetful',
+        resetCode,
+        newPassword: 'another-password-789',
+      },
+    });
+    expect(replayReset.statusCode).toBe(400);
+
+    // Prior refresh token was revoked
+    const oldSession = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/refresh',
+      payload: { refreshToken: user.refreshToken },
+    });
+    expect(oldSession.statusCode).toBe(401);
+
+    // Login works with new password only
+    const loginNew = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'forgetful', password: 'brand-new-password-456' },
+    });
+    expect(loginNew.statusCode).toBe(200);
+  });
+
+  it('provides One-Tap JSON Export and immediate hard cascade Delete Account', async () => {
+    ctx = await createTestApp();
+    const user = await ctx.createInviteAndSignup({
+      username: 'privacy_fan',
+      displayName: 'Privacy Fan',
+      password: 'delete-me-secret-1',
+    });
+
+    // Sync two days of activity and create a challenge
+    await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/activity/sync',
+      headers: { authorization: `Bearer ${user.accessToken}` },
+      payload: {
+        source: 'healthkit',
+        entries: [
+          { date: '2026-12-24', steps: 9_100, distance_meters: 6_800 },
+          { date: '2026-12-25', steps: 10_500, distance_meters: 7_900 },
+        ],
+      },
+    });
+
+    await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/challenges',
+      headers: { authorization: `Bearer ${user.accessToken}` },
+      payload: {
+        title: 'Holiday Steps',
+        mode: 'leaderboard',
+        metric: 'steps',
+        startDate: '2026-12-20',
+        endDate: '2026-12-30',
+      },
+    });
+
+    // Export My Data (JSON)
+    const exportRes = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/me/export',
+      headers: { authorization: `Bearer ${user.accessToken}` },
+    });
+    expect(exportRes.statusCode).toBe(200);
+    expect(exportRes.headers['content-disposition']).toContain(
+      'attachment; filename="stride-export-privacy_fan.json"',
+    );
+    const exported = exportRes.json() as {
+      account: Record<string, unknown>;
+      memberships: unknown[];
+      dailyActivity: Array<Record<string, unknown>>;
+    };
+    expect(exported.account.username).toBe('privacy_fan');
+    expect(exported.account.passwordHash).toBeUndefined();
+    expect(exported.memberships).toHaveLength(1);
+    expect(exported.dailyActivity).toHaveLength(2);
+    // Strict 7-column verification on exported activity rows
+    expect(Object.keys(exported.dailyActivity[0]!).sort()).toEqual([
+      'activity_date',
+      'distance_meters',
+      'id',
+      'source',
+      'steps',
+      'synced_at',
+      'user_id',
+    ]);
+
+    // Wrong password refuses deletion
+    const badDelete = await ctx.app.inject({
+      method: 'DELETE',
+      url: '/api/v1/me',
+      headers: { authorization: `Bearer ${user.accessToken}` },
+      payload: { password: 'wrong-password' },
+    });
+    expect(badDelete.statusCode).toBe(401);
+
+    // Correct password immediately cascade-deletes everything (zero soft deletes)
+    const goodDelete = await ctx.app.inject({
+      method: 'DELETE',
+      url: '/api/v1/me',
+      headers: { authorization: `Bearer ${user.accessToken}` },
+      payload: { password: 'delete-me-secret-1' },
+    });
+    expect(goodDelete.statusCode).toBe(200);
+
+    expect(ctx.store.users.has(user.userId)).toBe(false);
+    expect([...ctx.store.activities.values()].filter((a) => a.user_id === user.userId)).toEqual([]);
+    expect([...ctx.store.memberships.values()].filter((m) => m.userId === user.userId)).toEqual([]);
+    expect(
+      [...ctx.store.refreshTokens.values()].filter((r) => r.userId === user.userId),
+    ).toEqual([]);
+
+    // Admin directory never leaks health metrics and no longer includes deleted user
+    const dirRes = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/users',
+      headers: { authorization: `Bearer ${ctx.adminAccessToken}` },
+    });
+    expect(dirRes.statusCode).toBe(200);
+    const dirUsers = dirRes.json().users as Array<Record<string, unknown>>;
+    expect(dirUsers.some((u) => u.username === 'privacy_fan')).toBe(false);
+    expect(dirUsers[0]!.steps).toBeUndefined();
+  });
+});
