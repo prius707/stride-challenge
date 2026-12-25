@@ -78,7 +78,12 @@ export function registerAuthRoutes(
     timeWindow: deps.config.rateLimits.auth.timeWindow,
   };
 
-  async function issueSession(user: { id: string; username: string; role: 'member' | 'admin' }) {
+  async function issueSession(user: {
+    id: string;
+    username: string;
+    role: 'member' | 'admin';
+    tokenVersion: number;
+  }) {
     const now = getNow();
     const refreshToken = generateOpaqueToken(32);
     const tokenFamily = randomUUID();
@@ -92,7 +97,7 @@ export function registerAuthRoutes(
     });
 
     const accessToken = await signAccessToken(
-      { userId: user.id, username: user.username, role: user.role },
+      { userId: user.id, username: user.username, role: user.role, tokenVersion: user.tokenVersion },
       deps.config.jwtSecret,
       deps.config.accessTokenTtlSeconds,
     );
@@ -230,7 +235,12 @@ export function registerAuthRoutes(
         }
 
         const accessToken = await signAccessToken(
-          { userId: successorUser.id, username: successorUser.username, role: successorUser.role },
+          {
+            userId: successorUser.id,
+            username: successorUser.username,
+            role: successorUser.role,
+            tokenVersion: successorUser.tokenVersion,
+          },
           deps.config.jwtSecret,
           deps.config.accessTokenTtlSeconds,
         );
@@ -336,7 +346,7 @@ export function registerAuthRoutes(
       }
 
       const accessToken = await signAccessToken(
-        { userId: user.id, username: user.username, role: user.role },
+        { userId: user.id, username: user.username, role: user.role, tokenVersion: user.tokenVersion },
         deps.config.jwtSecret,
         deps.config.accessTokenTtlSeconds,
       );
@@ -356,7 +366,13 @@ export function registerAuthRoutes(
       return sendValidationError(reply, parsed.error);
     }
 
-    await deps.store.revokeRefreshTokenByHash(hashOpaqueToken(parsed.data.refreshToken));
+    const tokenHash = hashOpaqueToken(parsed.data.refreshToken);
+    const existing = await deps.store.findRefreshTokenByHash(tokenHash);
+    if (existing) {
+      // Revoke the whole session family so a stale rotated token cannot leave the
+      // current successor alive after the user asked to sign out.
+      await deps.store.revokeRefreshTokenFamily(existing.tokenFamily);
+    }
     return reply.code(204).send();
   });
 

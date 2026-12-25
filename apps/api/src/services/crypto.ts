@@ -7,6 +7,7 @@ export interface AccessTokenClaims {
   userId: string;
   username: string;
   role: UserRole;
+  tokenVersion: number;
 }
 
 export interface PasswordHashOptions {
@@ -75,6 +76,7 @@ export async function signAccessToken(
   return new SignJWT({
     username: claims.username,
     role: claims.role,
+    tv: claims.tokenVersion,
   })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
     .setIssuer(JWT_ISSUER)
@@ -100,7 +102,10 @@ export async function verifyAccessToken(
     if (
       typeof payload.sub !== 'string' ||
       typeof payload.username !== 'string' ||
-      (payload.role !== 'member' && payload.role !== 'admin')
+      (payload.role !== 'member' && payload.role !== 'admin') ||
+      typeof payload.tv !== 'number' ||
+      !Number.isInteger(payload.tv) ||
+      payload.tv < 0
     ) {
       return null;
     }
@@ -109,6 +114,7 @@ export async function verifyAccessToken(
       userId: payload.sub,
       username: payload.username,
       role: payload.role,
+      tokenVersion: payload.tv,
     };
   } catch {
     return null;

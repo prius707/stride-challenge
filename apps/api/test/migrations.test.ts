@@ -174,6 +174,18 @@ describe('PostgreSQL schema & privacy invariants (0001_initial.sql)', () => {
     expect(sql).toContain('WHERE revoked_at IS NULL');
     expect(sql).not.toMatch(/ALTER TABLE daily_activity\s+ADD COLUMN/i);
   });
+
+  it('adds token_version and clamps challenge activity reads to the challenge window in 0005', async () => {
+    const sql = await readFile(
+      path.join(getDefaultMigrationsDir(), '0005_session_version_and_activity_window.sql'),
+      'utf8',
+    );
+    expect(sql).toContain('ADD COLUMN IF NOT EXISTS token_version integer NOT NULL DEFAULT 0');
+    expect(sql).toContain('GREATEST(p_start_date, c.start_date)');
+    expect(sql).toContain('LEAST(p_end_date, c.end_date)');
+    expect(sql).toContain('is_challenge_member(p_challenge_id, app_current_user_id())');
+    expect(sql).not.toMatch(/ALTER TABLE daily_activity\s+ADD COLUMN/i);
+  });
 });
 
 describe('Migration runner', () => {

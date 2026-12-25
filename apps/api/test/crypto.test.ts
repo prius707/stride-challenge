@@ -24,7 +24,12 @@ describe('Crypto & Token Services', () => {
 
   it('signs and verifies short-lived HS256 JWTs and rejects tampering', async () => {
     const token = await signAccessToken(
-      { userId: '11111111-2222-3333-4444-555555555555', username: 'alice', role: 'member' },
+      {
+        userId: '11111111-2222-3333-4444-555555555555',
+        username: 'alice',
+        role: 'member',
+        tokenVersion: 0,
+      },
       jwtSecret,
       900,
     );
@@ -34,6 +39,7 @@ describe('Crypto & Token Services', () => {
       userId: '11111111-2222-3333-4444-555555555555',
       username: 'alice',
       role: 'member',
+      tokenVersion: 0,
     });
 
     expect(await verifyAccessToken(token, 'different-secret-that-is-also-32-chars')).toBeNull();

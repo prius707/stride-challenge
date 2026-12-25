@@ -20,9 +20,10 @@ export interface UserRecord {
   lastSyncedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  tokenVersion: number;
 }
 
-export type PublicUser = Omit<UserRecord, 'passwordHash'>;
+export type PublicUser = Omit<UserRecord, 'passwordHash' | 'tokenVersion'>;
 
 export interface InviteCodeRecord {
   id: string;

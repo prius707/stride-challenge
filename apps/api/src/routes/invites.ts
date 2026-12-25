@@ -16,7 +16,7 @@ export function registerAdminRoutes(
   deps: { store: AppStore; config: ApiConfig; now?: () => Date },
 ): void {
   const getNow = deps.now ?? (() => new Date());
-  const requireAdmin = createRequireAdmin(deps.config);
+  const requireAdmin = createRequireAdmin(deps.config, deps.store);
 
   app.get('/api/v1/admin/invites', { preHandler: [requireAdmin] }, async () => {
     const invites = await deps.store.listInviteCodes();

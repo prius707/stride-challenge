@@ -139,7 +139,7 @@ export function registerChallengeRoutes(
   deps: { store: AppStore; config: ApiConfig; now?: () => Date },
 ): void {
   const getNow = deps.now ?? (() => new Date());
-  const requireAuth = createRequireAuth(deps.config);
+  const requireAuth = createRequireAuth(deps.config, deps.store);
 
   app.get('/api/v1/challenges', { preHandler: [requireAuth] }, async (request) => {
     const now = getNow();
