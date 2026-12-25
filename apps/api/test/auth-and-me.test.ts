@@ -162,6 +162,39 @@ describe('Auth, Invite Codes, Admin Reset & One-Tap Data Control', () => {
     expect(compromisedFollowup.statusCode).toBe(401);
   });
 
+  it('does not issue two active refresh tokens when the same token is rotated concurrently', async () => {
+    ctx = await createTestApp();
+    const user = await ctx.createInviteAndSignup({
+      username: 'concurrent_rotator',
+      displayName: 'Concurrent Rotator',
+    });
+    const existing = [...ctx.store.refreshTokens.values()].find((token) => token.userId === user.userId)!;
+
+    const [first, second] = await Promise.all([
+      ctx.store.rotateRefreshToken({
+        oldTokenId: existing.id,
+        userId: user.userId,
+        newTokenHash: 'hash-a',
+        tokenFamily: existing.tokenFamily,
+        expiresAt: new Date('2027-01-25T00:00:00Z'),
+      }),
+      ctx.store.rotateRefreshToken({
+        oldTokenId: existing.id,
+        userId: user.userId,
+        newTokenHash: 'hash-b',
+        tokenFamily: existing.tokenFamily,
+        expiresAt: new Date('2027-01-25T00:00:00Z'),
+      }),
+    ]);
+
+    const successes = [first, second].filter((token) => token !== null);
+    const active = [...ctx.store.refreshTokens.values()].filter(
+      (token) => token.userId === user.userId && token.revokedAt === null,
+    );
+    expect(successes).toHaveLength(1);
+    expect(active).toHaveLength(1);
+  });
+
   it('supports email-free admin password reset codes and revokes all prior refresh tokens', async () => {
     ctx = await createTestApp();
     const user = await ctx.createInviteAndSignup({

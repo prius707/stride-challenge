@@ -243,7 +243,7 @@ export interface AppStore {
     newTokenHash: string;
     tokenFamily: string;
     expiresAt: Date;
-  }): Promise<RefreshTokenRecord>;
+  }): Promise<RefreshTokenRecord | null>;
   revokeRefreshTokenByHash(tokenHash: string): Promise<void>;
   revokeRefreshTokenFamily(tokenFamily: string): Promise<void>;
 

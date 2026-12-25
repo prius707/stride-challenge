@@ -448,14 +448,21 @@ export class PostgresAppStore implements AppStore {
     newTokenHash: string;
     tokenFamily: string;
     expiresAt: Date;
-  }): Promise<RefreshTokenRecord> {
+  }): Promise<RefreshTokenRecord | null> {
     const client = await this.appPool.connect();
     try {
       await client.query('BEGIN');
-      await client.query(
-        'UPDATE refresh_tokens SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL',
-        [input.oldTokenId],
+      const revoked = await client.query<{ id: string }>(
+        `UPDATE refresh_tokens
+         SET revoked_at = now()
+         WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL
+         RETURNING id`,
+        [input.oldTokenId, input.userId],
       );
+      if (revoked.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return null;
+      }
       const res = await client.query<{
         id: string;
         user_id: string;

@@ -183,13 +183,21 @@ export function registerAuthRoutes(
       const newRefreshToken = generateOpaqueToken(32);
       const newExpiresAt = new Date(now.getTime() + deps.config.refreshTokenTtlDays * MS_PER_DAY);
 
-      await deps.store.rotateRefreshToken({
+      const rotated = await deps.store.rotateRefreshToken({
         oldTokenId: existing.id,
         userId: user.id,
         newTokenHash: hashOpaqueToken(newRefreshToken),
         tokenFamily: existing.tokenFamily,
         expiresAt: newExpiresAt,
       });
+      if (!rotated) {
+        // Another request already rotated this token; treat as reuse.
+        await deps.store.revokeRefreshTokenFamily(existing.tokenFamily);
+        return reply.code(401).send({
+          error: 'TOKEN_REUSE_DETECTED',
+          message: 'Refresh token reuse detected; session family revoked. Please sign in again.',
+        });
+      }
 
       const accessToken = await signAccessToken(
         { userId: user.id, username: user.username, role: user.role },

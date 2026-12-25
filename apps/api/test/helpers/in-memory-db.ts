@@ -257,11 +257,12 @@ export class InMemoryAppStore implements AppStore {
     newTokenHash: string;
     tokenFamily: string;
     expiresAt: Date;
-  }): Promise<RefreshTokenRecord> {
+  }): Promise<RefreshTokenRecord | null> {
     const oldToken = this.refreshTokens.get(input.oldTokenId);
-    if (oldToken && oldToken.revokedAt === null) {
-      oldToken.revokedAt = this.nowFn().toISOString();
+    if (!oldToken || oldToken.userId !== input.userId || oldToken.revokedAt !== null) {
+      return null;
     }
+    oldToken.revokedAt = this.nowFn().toISOString();
     return this.createRefreshToken({
       userId: input.userId,
       tokenHash: input.newTokenHash,
