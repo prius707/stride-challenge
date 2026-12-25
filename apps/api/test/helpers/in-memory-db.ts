@@ -199,6 +199,43 @@ export class InMemoryAppStore implements AppStore {
     }
   }
 
+  async consumePasswordResetTokenAndUpdatePassword(input: {
+    userId: string;
+    tokenHash: string;
+    newPasswordHash: string;
+    now: Date;
+  }): Promise<boolean> {
+    const user = this.users.get(input.userId);
+    if (!user) return false;
+
+    const nowMs = input.now.getTime();
+    let matched: PasswordResetTokenRecord | null = null;
+    for (const token of this.passwordResetTokens.values()) {
+      if (
+        token.userId === input.userId &&
+        token.tokenHash === input.tokenHash &&
+        token.usedAt === null &&
+        new Date(token.expiresAt).getTime() > nowMs
+      ) {
+        matched = token;
+        break;
+      }
+    }
+    if (!matched) return false;
+
+    const nowIso = input.now.toISOString();
+    matched.usedAt = nowIso;
+    user.passwordHash = input.newPasswordHash;
+    user.updatedAt = nowIso;
+
+    for (const rt of this.refreshTokens.values()) {
+      if (rt.userId === input.userId && rt.revokedAt === null) {
+        rt.revokedAt = nowIso;
+      }
+    }
+    return true;
+  }
+
   async deleteUserCascade(userId: string): Promise<boolean> {
     if (!this.users.has(userId)) return false;
     this.users.delete(userId);

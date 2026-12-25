@@ -376,6 +376,67 @@ describe('Auth, Invite Codes, Admin Reset & One-Tap Data Control', () => {
     expect(loginNew.statusCode).toBe(200);
   });
 
+  it('consumes a password reset token atomically so concurrent resets cannot both succeed', async () => {
+    ctx = await createTestApp();
+    const user = await ctx.createInviteAndSignup({
+      username: 'racy_reset',
+      displayName: 'Racy Reset',
+      password: 'initial-password-123',
+    });
+
+    const resetCodeRes = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/users/${user.userId}/reset-code`,
+      headers: { authorization: `Bearer ${ctx.adminAccessToken}` },
+    });
+    expect(resetCodeRes.statusCode).toBe(201);
+    const { resetCode } = resetCodeRes.json() as { resetCode: string };
+
+    const [resA, resB] = await Promise.all([
+      ctx.app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/reset-password',
+        payload: {
+          username: 'racy_reset',
+          resetCode,
+          newPassword: 'winner-password-AAA',
+        },
+      }),
+      ctx.app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/reset-password',
+        payload: {
+          username: 'racy_reset',
+          resetCode,
+          newPassword: 'loser-password-BBB',
+        },
+      }),
+    ]);
+
+    const statuses = [resA.statusCode, resB.statusCode].sort();
+    expect(statuses).toEqual([200, 400]);
+
+    const loser = resA.statusCode === 400 ? resA : resB;
+    expect(loser.json().error).toBe('INVALID_RESET_CODE');
+
+    const winningPassword = resA.statusCode === 200 ? 'winner-password-AAA' : 'loser-password-BBB';
+    const losingPassword = resA.statusCode === 200 ? 'loser-password-BBB' : 'winner-password-AAA';
+
+    const loginWin = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'racy_reset', password: winningPassword },
+    });
+    expect(loginWin.statusCode).toBe(200);
+
+    const loginLose = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { username: 'racy_reset', password: losingPassword },
+    });
+    expect(loginLose.statusCode).toBe(401);
+  });
+
   it('provides One-Tap JSON Export and immediate hard cascade Delete Account', async () => {
     ctx = await createTestApp();
     const user = await ctx.createInviteAndSignup({

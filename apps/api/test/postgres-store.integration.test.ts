@@ -164,4 +164,55 @@ describe.skipIf(!enabled)('PostgresAppStore integration', () => {
 
     expect([first, second].filter((token) => token !== null)).toHaveLength(1);
   });
+
+  it('consumes a password reset token only once under concurrent resets', async () => {
+    const suffix = randomUUID().slice(0, 8);
+    const admin = await store.createBootstrapAdmin({
+      username: `pg_admin_rst_${suffix}`,
+      displayName: 'PG Admin Rst',
+      passwordHash: 'hash',
+    });
+    const invite = await store.createInviteCode({
+      code: `PGRST-${suffix}`,
+      label: null,
+      createdBy: admin.id,
+      maxUses: 1,
+      expiresAt: null,
+    });
+
+    const user = await store.signupWithInvite({
+      inviteCode: invite.code,
+      username: `pg_reset_${suffix}`,
+      displayName: 'PG Reset',
+      passwordHash: 'initial-hash',
+      now: new Date(),
+    });
+    const tokenHash = `reset-hash-${suffix}`;
+    await store.createPasswordResetToken({
+      userId: user.id,
+      tokenHash,
+      issuedBy: admin.id,
+      expiresAt: new Date(Date.now() + 3_600_000),
+    });
+
+    const now = new Date();
+    const [first, second] = await Promise.all([
+      store.consumePasswordResetTokenAndUpdatePassword({
+        userId: user.id,
+        tokenHash,
+        newPasswordHash: 'hash-winner-a',
+        now,
+      }),
+      store.consumePasswordResetTokenAndUpdatePassword({
+        userId: user.id,
+        tokenHash,
+        newPasswordHash: 'hash-winner-b',
+        now,
+      }),
+    ]);
+
+    expect([first, second].filter(Boolean)).toHaveLength(1);
+    const updated = await store.findUserById(user.id);
+    expect(updated?.passwordHash).toBe(first ? 'hash-winner-a' : 'hash-winner-b');
+  });
 });

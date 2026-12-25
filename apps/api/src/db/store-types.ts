@@ -227,6 +227,12 @@ export interface AppStore {
     newPasswordHash: string,
     resetTokenId?: string,
   ): Promise<void>;
+  consumePasswordResetTokenAndUpdatePassword(input: {
+    userId: string;
+    tokenHash: string;
+    newPasswordHash: string;
+    now: Date;
+  }): Promise<boolean>;
   deleteUserCascade(userId: string): Promise<boolean>;
 
   // Refresh Tokens (with family reuse detection)

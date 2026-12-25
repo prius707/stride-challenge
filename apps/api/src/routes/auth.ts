@@ -377,9 +377,10 @@ export function registerAuthRoutes(
         });
       }
 
+      const tokenHash = hashOpaqueToken(parsed.data.resetCode);
       const resetToken = await deps.store.findValidPasswordResetToken(
         user.id,
-        hashOpaqueToken(parsed.data.resetCode),
+        tokenHash,
         getNow(),
       );
       if (!resetToken) {
@@ -390,7 +391,18 @@ export function registerAuthRoutes(
       }
 
       const newPasswordHash = await hashPassword(parsed.data.newPassword, hashOpts);
-      await deps.store.updateUserPasswordAndRevokeSessions(user.id, newPasswordHash, resetToken.id);
+      const consumed = await deps.store.consumePasswordResetTokenAndUpdatePassword({
+        userId: user.id,
+        tokenHash,
+        newPasswordHash,
+        now: getNow(),
+      });
+      if (!consumed) {
+        return reply.code(400).send({
+          error: 'INVALID_RESET_CODE',
+          message: 'Password reset code is invalid or expired',
+        });
+      }
 
       return reply.code(200).send({
         status: 'password_updated',
