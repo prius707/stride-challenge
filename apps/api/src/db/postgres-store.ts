@@ -23,6 +23,7 @@ import {
   type PasswordResetTokenRecord,
   type PublicUser,
   type RefreshTokenRecord,
+  type StravaConnectionRecord,
   type SyncActivityResult,
   type UserChallengeSummary,
   type UserDataExport,
@@ -1402,5 +1403,183 @@ export class PostgresAppStore implements AppStore {
     } finally {
       client.release();
     }
+  }
+
+  async getStravaConnection(userId: string): Promise<StravaConnectionRecord | null> {
+    return withUserContext(this.appPool, userId, async (client) => {
+      const res = await client.query<{
+        user_id: string;
+        strava_athlete_id: string | number;
+        access_token_enc: string;
+        refresh_token_enc: string;
+        expires_at: Date | string;
+        scope: string;
+        allow_distance_fallback: boolean;
+        last_synced_at: Date | string | null;
+        connected_at: Date | string;
+      }>(
+        `SELECT user_id, strava_athlete_id, access_token_enc, refresh_token_enc,
+                expires_at, scope, allow_distance_fallback, last_synced_at, connected_at
+         FROM strava_connections
+         WHERE user_id = $1`,
+        [userId],
+      );
+      const row = res.rows[0];
+      if (!row) return null;
+      return {
+        userId: row.user_id,
+        stravaAthleteId: Number(row.strava_athlete_id),
+        accessTokenEnc: row.access_token_enc,
+        refreshTokenEnc: row.refresh_token_enc,
+        expiresAt: toIso(row.expires_at),
+        scope: row.scope,
+        allowDistanceFallback: row.allow_distance_fallback,
+        lastSyncedAt: toIsoOrNull(row.last_synced_at),
+        connectedAt: toIso(row.connected_at),
+      };
+    });
+  }
+
+  async upsertStravaConnection(input: {
+    userId: string;
+    stravaAthleteId: number;
+    accessTokenEnc: string;
+    refreshTokenEnc: string;
+    expiresAt: Date;
+    scope: string;
+  }): Promise<StravaConnectionRecord> {
+    return withUserContext(this.appPool, input.userId, async (client) => {
+      try {
+        const res = await client.query<{
+          user_id: string;
+          strava_athlete_id: string | number;
+          access_token_enc: string;
+          refresh_token_enc: string;
+          expires_at: Date | string;
+          scope: string;
+          allow_distance_fallback: boolean;
+          last_synced_at: Date | string | null;
+          connected_at: Date | string;
+        }>(
+          `INSERT INTO strava_connections (
+             user_id, strava_athlete_id, access_token_enc, refresh_token_enc, expires_at, scope
+           )
+           VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (user_id)
+           DO UPDATE SET
+             strava_athlete_id = EXCLUDED.strava_athlete_id,
+             access_token_enc = EXCLUDED.access_token_enc,
+             refresh_token_enc = EXCLUDED.refresh_token_enc,
+             expires_at = EXCLUDED.expires_at,
+             scope = EXCLUDED.scope
+           RETURNING user_id, strava_athlete_id, access_token_enc, refresh_token_enc,
+                     expires_at, scope, allow_distance_fallback, last_synced_at, connected_at`,
+          [
+            input.userId,
+            input.stravaAthleteId,
+            input.accessTokenEnc,
+            input.refreshTokenEnc,
+            input.expiresAt.toISOString(),
+            input.scope,
+          ],
+        );
+        const row = res.rows[0]!;
+        return {
+          userId: row.user_id,
+          stravaAthleteId: Number(row.strava_athlete_id),
+          accessTokenEnc: row.access_token_enc,
+          refreshTokenEnc: row.refresh_token_enc,
+          expiresAt: toIso(row.expires_at),
+          scope: row.scope,
+          allowDistanceFallback: row.allow_distance_fallback,
+          lastSyncedAt: toIsoOrNull(row.last_synced_at),
+          connectedAt: toIso(row.connected_at),
+        };
+      } catch (error) {
+        if (isPgError(error) && error.code === '23505') {
+          throw new StoreError(
+            'CONFLICT',
+            'This Strava account is already connected to another user',
+          );
+        }
+        throw error;
+      }
+    });
+  }
+
+  async updateStravaTokens(input: {
+    userId: string;
+    accessTokenEnc: string;
+    refreshTokenEnc: string;
+    expiresAt: Date;
+  }): Promise<void> {
+    await withUserContext(this.appPool, input.userId, async (client) => {
+      await client.query(
+        `UPDATE strava_connections
+         SET access_token_enc = $2,
+             refresh_token_enc = $3,
+             expires_at = $4
+         WHERE user_id = $1`,
+        [input.userId, input.accessTokenEnc, input.refreshTokenEnc, input.expiresAt.toISOString()],
+      );
+    });
+  }
+
+  async updateStravaSettings(
+    userId: string,
+    settings: { allowDistanceFallback: boolean },
+  ): Promise<StravaConnectionRecord | null> {
+    return withUserContext(this.appPool, userId, async (client) => {
+      const res = await client.query<{
+        user_id: string;
+        strava_athlete_id: string | number;
+        access_token_enc: string;
+        refresh_token_enc: string;
+        expires_at: Date | string;
+        scope: string;
+        allow_distance_fallback: boolean;
+        last_synced_at: Date | string | null;
+        connected_at: Date | string;
+      }>(
+        `UPDATE strava_connections
+         SET allow_distance_fallback = $2
+         WHERE user_id = $1
+         RETURNING user_id, strava_athlete_id, access_token_enc, refresh_token_enc,
+                   expires_at, scope, allow_distance_fallback, last_synced_at, connected_at`,
+        [userId, settings.allowDistanceFallback],
+      );
+      const row = res.rows[0];
+      if (!row) return null;
+      return {
+        userId: row.user_id,
+        stravaAthleteId: Number(row.strava_athlete_id),
+        accessTokenEnc: row.access_token_enc,
+        refreshTokenEnc: row.refresh_token_enc,
+        expiresAt: toIso(row.expires_at),
+        scope: row.scope,
+        allowDistanceFallback: row.allow_distance_fallback,
+        lastSyncedAt: toIsoOrNull(row.last_synced_at),
+        connectedAt: toIso(row.connected_at),
+      };
+    });
+  }
+
+  async touchStravaLastSynced(userId: string, syncedAt: Date): Promise<void> {
+    await withUserContext(this.appPool, userId, async (client) => {
+      await client.query(
+        'UPDATE strava_connections SET last_synced_at = $2 WHERE user_id = $1',
+        [userId, syncedAt.toISOString()],
+      );
+    });
+  }
+
+  async deleteStravaConnection(userId: string): Promise<boolean> {
+    return withUserContext(this.appPool, userId, async (client) => {
+      const res = await client.query<{ user_id: string }>(
+        'DELETE FROM strava_connections WHERE user_id = $1 RETURNING user_id',
+        [userId],
+      );
+      return res.rows.length > 0;
+    });
   }
 }

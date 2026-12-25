@@ -17,6 +17,8 @@ import type {
   HealthResponse,
   InviteCode,
   PublicUser,
+  StravaStatusResponse,
+  StravaSyncResponse,
   SyncActivityResponse,
   UserChallengeItem,
   UserDataExport,
@@ -183,5 +185,34 @@ export const api = {
       expiresAt: string;
     }>(`/api/v1/admin/users/${userId}/reset-code`, {
       method: 'POST',
+    }),
+
+  // Optional Strava OAuth v3
+  getStravaStatus: () => apiClient.request<StravaStatusResponse>('/api/v1/strava/status'),
+
+  getStravaConnectUrl: () =>
+    apiClient.request<{ authorizeUrl: string }>('/api/v1/strava/connect-url', {
+      method: 'POST',
+      body: { platform: 'web' },
+    }),
+
+  syncStrava: () =>
+    apiClient.request<StravaSyncResponse>('/api/v1/strava/sync', {
+      method: 'POST',
+    }),
+
+  updateStravaSettings: (allowDistanceFallback: boolean) =>
+    apiClient.request<{
+      connected: boolean;
+      allowDistanceFallback: boolean;
+      lastSyncedAt: string | null;
+    }>('/api/v1/strava/settings', {
+      method: 'PATCH',
+      body: { allowDistanceFallback },
+    }),
+
+  disconnectStrava: () =>
+    apiClient.request<{ status: string; message: string }>('/api/v1/strava/disconnect', {
+      method: 'DELETE',
     }),
 };

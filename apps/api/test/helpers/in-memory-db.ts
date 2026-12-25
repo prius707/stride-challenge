@@ -21,6 +21,7 @@ import {
   type PasswordResetTokenRecord,
   type PublicUser,
   type RefreshTokenRecord,
+  type StravaConnectionRecord,
   type SyncActivityResult,
   type UserChallengeSummary,
   type UserDataExport,
@@ -62,6 +63,7 @@ export class InMemoryAppStore implements AppStore {
   public readonly teams = new Map<string, ChallengeTeamRecord>();
   public readonly memberships = new Map<string, InternalMembership>(); // key: `${challengeId}:${userId}`
   public readonly finalStandings = new Map<string, InternalFinalStanding>(); // key: `${challengeId}:${userId}`
+  public readonly stravaConnections = new Map<string, StravaConnectionRecord>(); // key: userId
 
   private nowFn: () => Date;
 
@@ -213,6 +215,7 @@ export class InMemoryAppStore implements AppStore {
     for (const [k, v] of this.passwordResetTokens.entries()) {
       if (v.userId === userId) this.passwordResetTokens.delete(k);
     }
+    this.stravaConnections.delete(userId);
     return true;
   }
 
@@ -450,10 +453,14 @@ export class InMemoryAppStore implements AppStore {
         };
       });
 
+    const stravaConn = this.stravaConnections.get(userId);
     return {
       exportedAt: this.nowFn().toISOString(),
       account: toPublicUser(user),
-      strava: { connected: false, lastSyncedAt: null },
+      strava: {
+        connected: Boolean(stravaConn),
+        lastSyncedAt: stravaConn?.lastSyncedAt ?? null,
+      },
       memberships,
       dailyActivity: await this.listUserActivity(userId),
     };
@@ -824,5 +831,71 @@ export class InMemoryAppStore implements AppStore {
       challenge.finalizedAt = finalizedIso;
       challenge.updatedAt = finalizedIso;
     }
+  }
+
+  async getStravaConnection(userId: string): Promise<StravaConnectionRecord | null> {
+    return this.stravaConnections.get(userId) ?? null;
+  }
+
+  async upsertStravaConnection(input: {
+    userId: string;
+    stravaAthleteId: number;
+    accessTokenEnc: string;
+    refreshTokenEnc: string;
+    expiresAt: Date;
+    scope: string;
+  }): Promise<StravaConnectionRecord> {
+    for (const existing of this.stravaConnections.values()) {
+      if (existing.stravaAthleteId === input.stravaAthleteId && existing.userId !== input.userId) {
+        throw new StoreError('CONFLICT', 'This Strava account is already connected to another user');
+      }
+    }
+    const prev = this.stravaConnections.get(input.userId);
+    const record: StravaConnectionRecord = {
+      userId: input.userId,
+      stravaAthleteId: input.stravaAthleteId,
+      accessTokenEnc: input.accessTokenEnc,
+      refreshTokenEnc: input.refreshTokenEnc,
+      expiresAt: input.expiresAt.toISOString(),
+      scope: input.scope,
+      allowDistanceFallback: prev?.allowDistanceFallback ?? false,
+      lastSyncedAt: prev?.lastSyncedAt ?? null,
+      connectedAt: prev?.connectedAt ?? this.nowFn().toISOString(),
+    };
+    this.stravaConnections.set(input.userId, record);
+    return record;
+  }
+
+  async updateStravaTokens(input: {
+    userId: string;
+    accessTokenEnc: string;
+    refreshTokenEnc: string;
+    expiresAt: Date;
+  }): Promise<void> {
+    const conn = this.stravaConnections.get(input.userId);
+    if (!conn) return;
+    conn.accessTokenEnc = input.accessTokenEnc;
+    conn.refreshTokenEnc = input.refreshTokenEnc;
+    conn.expiresAt = input.expiresAt.toISOString();
+  }
+
+  async updateStravaSettings(
+    userId: string,
+    settings: { allowDistanceFallback: boolean },
+  ): Promise<StravaConnectionRecord | null> {
+    const conn = this.stravaConnections.get(userId);
+    if (!conn) return null;
+    conn.allowDistanceFallback = settings.allowDistanceFallback;
+    return conn;
+  }
+
+  async touchStravaLastSynced(userId: string, syncedAt: Date): Promise<void> {
+    const conn = this.stravaConnections.get(userId);
+    if (!conn) return;
+    conn.lastSyncedAt = syncedAt.toISOString();
+  }
+
+  async deleteStravaConnection(userId: string): Promise<boolean> {
+    return this.stravaConnections.delete(userId);
   }
 }

@@ -47,8 +47,15 @@ const ApiEnvSchema = z.object({
   RATE_LIMIT_AUTH_WINDOW_MS: z.coerce.number().int().min(1_000).default(900_000),
   RATE_LIMIT_SYNC_MAX: z.coerce.number().int().min(1).default(20),
   RATE_LIMIT_SYNC_WINDOW_MS: z.coerce.number().int().min(1_000).default(900_000),
+  RATE_LIMIT_STRAVA_SYNC_MAX: z.coerce.number().int().min(1).default(4),
+  RATE_LIMIT_STRAVA_SYNC_WINDOW_MS: z.coerce.number().int().min(1_000).default(900_000),
   RATE_LIMIT_GENERAL_MAX: z.coerce.number().int().min(1).default(120),
   RATE_LIMIT_GENERAL_WINDOW_MS: z.coerce.number().int().min(1_000).default(60_000),
+
+  STRAVA_CLIENT_ID: z.string().trim().optional().default(''),
+  STRAVA_CLIENT_SECRET: z.string().trim().optional().default(''),
+  STRAVA_REDIRECT_URI: z.string().trim().optional().default(''),
+  STRAVA_POST_CONNECT_URL: z.string().trim().optional().default(''),
 });
 
 export interface ApiConfig {
@@ -73,8 +80,15 @@ export interface ApiConfig {
   rateLimits: {
     auth: { max: number; timeWindow: number };
     sync: { max: number; timeWindow: number };
+    stravaSync: { max: number; timeWindow: number };
     general: { max: number; timeWindow: number };
   };
+  strava: {
+    clientId: string;
+    clientSecret: string;
+    redirectUri: string;
+    postConnectUrl: string;
+  } | null;
 }
 
 export function parseApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
@@ -117,11 +131,28 @@ export function parseApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig 
         max: parsed.RATE_LIMIT_SYNC_MAX,
         timeWindow: parsed.RATE_LIMIT_SYNC_WINDOW_MS,
       },
+      stravaSync: {
+        max: parsed.RATE_LIMIT_STRAVA_SYNC_MAX,
+        timeWindow: parsed.RATE_LIMIT_STRAVA_SYNC_WINDOW_MS,
+      },
       general: {
         max: parsed.RATE_LIMIT_GENERAL_MAX,
         timeWindow: parsed.RATE_LIMIT_GENERAL_WINDOW_MS,
       },
     },
+    strava:
+      parsed.STRAVA_CLIENT_ID.length > 0 &&
+      parsed.STRAVA_CLIENT_SECRET.length > 0 &&
+      parsed.STRAVA_REDIRECT_URI.length > 0
+        ? {
+            clientId: parsed.STRAVA_CLIENT_ID,
+            clientSecret: parsed.STRAVA_CLIENT_SECRET,
+            redirectUri: parsed.STRAVA_REDIRECT_URI,
+            postConnectUrl:
+              parsed.STRAVA_POST_CONNECT_URL ||
+              `${corsOrigins[0] ?? 'http://localhost:5173'}/#/settings`,
+          }
+        : null,
   };
 }
 

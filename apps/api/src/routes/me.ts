@@ -9,7 +9,8 @@ import type { ApiConfig } from '../config/env.js';
 import { toPublicUser } from '../db/postgres-store.js';
 import type { AppStore } from '../db/store-types.js';
 import { createRequireAuth } from '../middleware/auth.js';
-import { verifyPassword } from '../services/crypto.js';
+import { decryptSecret, verifyPassword } from '../services/crypto.js';
+import type { StravaHttpClient } from '../services/strava-client.js';
 import { handleStoreError, sendValidationError } from './http-errors.js';
 
 const UpdateProfileSchema = z
@@ -24,7 +25,7 @@ const UpdateProfileSchema = z
 
 export function registerMeRoutes(
   app: FastifyInstance,
-  deps: { store: AppStore; config: ApiConfig },
+  deps: { store: AppStore; config: ApiConfig; stravaClient?: StravaHttpClient | null },
 ): void {
   const requireAuth = createRequireAuth(deps.config);
 
@@ -83,6 +84,21 @@ export function registerMeRoutes(
         error: 'INVALID_PASSWORD',
         message: 'Password confirmation failed; account was not deleted',
       });
+    }
+
+    if (deps.stravaClient) {
+      const stravaConn = await deps.store.getStravaConnection(user.id);
+      if (stravaConn) {
+        try {
+          const accessToken = decryptSecret(
+            stravaConn.accessTokenEnc,
+            deps.config.tokenEncryptionKey,
+          );
+          await deps.stravaClient.deauthorize(accessToken);
+        } catch {
+          // Best-effort upstream revocation; account deletion always proceeds
+        }
+      }
     }
 
     await deps.store.deleteUserCascade(user.id);

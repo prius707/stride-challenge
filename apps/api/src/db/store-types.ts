@@ -151,6 +151,18 @@ export interface FinalizeStandingInput {
   expiresAt: string;
 }
 
+export interface StravaConnectionRecord {
+  userId: string;
+  stravaAthleteId: number;
+  accessTokenEnc: string;
+  refreshTokenEnc: string;
+  expiresAt: string;
+  scope: string;
+  allowDistanceFallback: boolean;
+  lastSyncedAt: string | null;
+  connectedAt: string;
+}
+
 export class StoreError extends Error {
   public readonly code:
     | 'INVALID_INVITE'
@@ -318,4 +330,27 @@ export interface AppStore {
     standings: readonly FinalizeStandingInput[],
     finalizedAt: Date,
   ): Promise<void>;
+
+  // Optional Strava OAuth v3 Connections (strictly self-only RLS)
+  getStravaConnection(userId: string): Promise<StravaConnectionRecord | null>;
+  upsertStravaConnection(input: {
+    userId: string;
+    stravaAthleteId: number;
+    accessTokenEnc: string;
+    refreshTokenEnc: string;
+    expiresAt: Date;
+    scope: string;
+  }): Promise<StravaConnectionRecord>;
+  updateStravaTokens(input: {
+    userId: string;
+    accessTokenEnc: string;
+    refreshTokenEnc: string;
+    expiresAt: Date;
+  }): Promise<void>;
+  updateStravaSettings(
+    userId: string,
+    settings: { allowDistanceFallback: boolean },
+  ): Promise<StravaConnectionRecord | null>;
+  touchStravaLastSynced(userId: string, syncedAt: Date): Promise<void>;
+  deleteStravaConnection(userId: string): Promise<boolean>;
 }

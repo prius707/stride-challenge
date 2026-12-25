@@ -25,6 +25,7 @@ export function registerHealthRoutes(
       status: dbOk ? 'ok' : 'degraded',
       db: dbOk ? 'ok' : 'unreachable',
       mockSourceEnabled: deps.config.allowMockSource,
+      stravaEnabled: deps.config.strava !== null,
       timestamp: getNow().toISOString(),
     });
   });

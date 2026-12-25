@@ -152,6 +152,21 @@ export interface SyncActivityResponse {
   acceptedDates: string[];
 }
 
+export interface StravaStatusResponse {
+  enabled: boolean;
+  connected: boolean;
+  lastSyncedAt: string | null;
+  allowDistanceFallback: boolean;
+}
+
+export interface StravaSyncResponse {
+  syncedCount: number;
+  totalExtractedDays: number;
+  acceptedDates: string[];
+  skippedDates: string[];
+  syncedAt: string;
+}
+
 export interface UserDataExport {
   exportedAt: string;
   account: PublicUser;

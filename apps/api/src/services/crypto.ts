@@ -115,6 +115,57 @@ export async function verifyAccessToken(
   }
 }
 
+export interface OAuthStateClaims {
+  userId: string;
+  platform: 'web' | 'mobile';
+}
+
+export async function signOAuthStateToken(
+  claims: OAuthStateClaims,
+  secret: string,
+  ttlSeconds = 600,
+): Promise<string> {
+  const key = new TextEncoder().encode(secret);
+  return new SignJWT({
+    purpose: 'strava_oauth',
+    platform: claims.platform,
+  })
+    .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+    .setIssuer(JWT_ISSUER)
+    .setAudience(JWT_AUDIENCE)
+    .setSubject(claims.userId)
+    .setIssuedAt()
+    .setExpirationTime(`${ttlSeconds}s`)
+    .sign(key);
+}
+
+export async function verifyOAuthStateToken(
+  token: string,
+  secret: string,
+): Promise<OAuthStateClaims | null> {
+  try {
+    const key = new TextEncoder().encode(secret);
+    const { payload } = await jwtVerify(token, key, {
+      issuer: JWT_ISSUER,
+      audience: JWT_AUDIENCE,
+      algorithms: ['HS256'],
+    });
+    if (
+      payload.purpose !== 'strava_oauth' ||
+      typeof payload.sub !== 'string' ||
+      (payload.platform !== 'web' && payload.platform !== 'mobile')
+    ) {
+      return null;
+    }
+    return {
+      userId: payload.sub,
+      platform: payload.platform,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Encrypts a secret at rest using AES-256-GCM (used for optional Strava tokens).
  * Output format: `v1:<ivHex>:<authTagHex>:<ciphertextHex>`.

@@ -5,6 +5,8 @@ import type {
   ChallengeLeaderboardResponse,
   DailyActivityRow,
   PublicUser,
+  StravaStatusResponse,
+  StravaSyncResponse,
   SyncActivityResponse,
   UserChallengeItem,
 } from './types.js';
@@ -76,4 +78,33 @@ export const mobileApi = {
       `/api/v1/challenges/${challengeId}/leaderboard${suffix}`,
     );
   },
+
+  // Optional Strava OAuth v3
+  getStravaStatus: () => mobileApiClient.request<StravaStatusResponse>('/api/v1/strava/status'),
+
+  getStravaConnectUrl: () =>
+    mobileApiClient.request<{ authorizeUrl: string }>('/api/v1/strava/connect-url', {
+      method: 'POST',
+      body: { platform: 'mobile' },
+    }),
+
+  syncStrava: () =>
+    mobileApiClient.request<StravaSyncResponse>('/api/v1/strava/sync', {
+      method: 'POST',
+    }),
+
+  updateStravaSettings: (allowDistanceFallback: boolean) =>
+    mobileApiClient.request<{
+      connected: boolean;
+      allowDistanceFallback: boolean;
+      lastSyncedAt: string | null;
+    }>('/api/v1/strava/settings', {
+      method: 'PATCH',
+      body: { allowDistanceFallback },
+    }),
+
+  disconnectStrava: () =>
+    mobileApiClient.request<{ status: string; message: string }>('/api/v1/strava/disconnect', {
+      method: 'DELETE',
+    }),
 };

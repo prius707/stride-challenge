@@ -10,17 +10,30 @@ import { registerChallengeRoutes } from './routes/challenges.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerAdminRoutes } from './routes/invites.js';
 import { registerMeRoutes } from './routes/me.js';
+import { registerStravaRoutes } from './routes/strava.js';
 import type { PasswordHashOptions } from './services/crypto.js';
+import { StravaApiClient, type StravaHttpClient } from './services/strava-client.js';
 
 export interface BuildAppOptions {
   config: ApiConfig;
   store: AppStore;
   now?: () => Date;
   passwordHashOptions?: PasswordHashOptions;
+  stravaClient?: StravaHttpClient | null;
 }
 
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
   const { config, store, now, passwordHashOptions } = options;
+  const stravaClient: StravaHttpClient | null =
+    options.stravaClient !== undefined
+      ? options.stravaClient
+      : config.strava
+        ? new StravaApiClient({
+            clientId: config.strava.clientId,
+            clientSecret: config.strava.clientSecret,
+            redirectUri: config.strava.redirectUri,
+          })
+        : null;
 
   const app = Fastify({
     logger: buildLoggerOptions(config),
@@ -69,9 +82,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   registerHealthRoutes(app, { store, config, now });
   registerAuthRoutes(app, { store, config, now, passwordHashOptions });
   registerAdminRoutes(app, { store, config, now });
-  registerMeRoutes(app, { store, config });
+  registerMeRoutes(app, { store, config, stravaClient });
   registerActivityRoutes(app, { store, config, now });
   registerChallengeRoutes(app, { store, config, now });
+  registerStravaRoutes(app, { store, config, stravaClient, now });
 
   app.setNotFoundHandler((_request, reply) => {
     return reply.code(404).send({
