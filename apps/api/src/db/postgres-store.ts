@@ -1255,18 +1255,14 @@ export class PostgresAppStore implements AppStore {
     return withUserContext(this.appPool, viewerUserId, async (client) => {
       const res = await client.query<RawActivityRow>(
         `SELECT
-           da.id,
-           da.user_id,
-           da.activity_date::text AS activity_date,
-           da.steps,
-           da.distance_meters,
-           da.source,
-           da.synced_at
-         FROM daily_activity da
-         INNER JOIN challenge_members cm
-           ON cm.user_id = da.user_id
-          AND cm.challenge_id = $1
-         WHERE da.activity_date BETWEEN $2::date AND $3::date`,
+           id,
+           user_id,
+           activity_date::text AS activity_date,
+           steps,
+           distance_meters,
+           source,
+           synced_at
+         FROM get_challenge_activities_for_member($1, $2::date, $3::date)`,
         [challengeId, startDate, endDate],
       );
       return res.rows.map(mapActivityRow);

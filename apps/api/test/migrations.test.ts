@@ -151,6 +151,18 @@ describe('PostgreSQL schema & privacy invariants (0001_initial.sql)', () => {
     expect(sql).not.toMatch(/ALTER TABLE daily_activity\s+ADD COLUMN/i);
     expect(sql.toLowerCase()).not.toMatch(/\b(email|first_name|last_name|avatar)\b/);
   });
+
+  it('adds a membership-checked SECURITY DEFINER helper for challenge activity reads', async () => {
+    const sql = await readFile(
+      path.join(getDefaultMigrationsDir(), '0003_challenge_activity_fetch.sql'),
+      'utf8',
+    );
+    expect(sql).toContain('CREATE OR REPLACE FUNCTION get_challenge_activities_for_member');
+    expect(sql).toContain('SECURITY DEFINER');
+    expect(sql).toContain('is_challenge_member(p_challenge_id, app_current_user_id())');
+    expect(sql).toContain('GRANT EXECUTE ON FUNCTION get_challenge_activities_for_member');
+    expect(sql).not.toMatch(/ALTER TABLE daily_activity\s+ADD COLUMN/i);
+  });
 });
 
 describe('Migration runner', () => {
