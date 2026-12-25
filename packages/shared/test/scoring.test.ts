@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  rankGroupGoalContributors,
   scoreGroupGoal,
   scoreLeaderboard,
   scoreStreak,
@@ -425,6 +426,38 @@ describe('Group Goal scoring', () => {
       50, 33.3, 16.7,
     ]);
     expect(achievedResult.contributors.currentUserEntry?.userId).toBe('c');
+  });
+
+  it('ranks every contributor even when the live leaderboard page size is capped at 100', () => {
+    const participants = Array.from({ length: 150 }, (_, idx) =>
+      makeParticipant(`g${String(idx + 1).padStart(3, '0')}`),
+    );
+    const activities = participants.map((participant, idx) =>
+      makeActivity(participant.userId, '2026-12-02', 1_000 + idx),
+    );
+
+    const ranked = rankGroupGoalContributors({
+      participants,
+      activities,
+      startDate: '2026-12-01',
+      endDate: '2026-12-07',
+      metric: 'steps',
+      targetValue: 1_000_000,
+    });
+    expect(ranked.rankedContributors).toHaveLength(150);
+    expect(ranked.summary.participantCount).toBe(150);
+
+    const paged = scoreGroupGoal({
+      participants,
+      activities,
+      startDate: '2026-12-01',
+      endDate: '2026-12-07',
+      metric: 'steps',
+      targetValue: 1_000_000,
+      pagination: { page: 1, pageSize: 150 },
+    });
+    expect(paged.contributors.items).toHaveLength(100);
+    expect(paged.contributors.totalItems).toBe(150);
   });
 });
 
